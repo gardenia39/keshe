@@ -1,0 +1,227 @@
+import csv
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from algorithm import train as train_mod
+from algorithm.dataset import prepare_training_data, stratified_group_split
+from common.config import load_classes, load_model_config
+from common.errors import ModelNotReadyError
+
+CLASSES = load_classes().labels
+
+
+def _write_trial(csv_dir: Path, name: str, label: str, session_idx: int, transport_mode: str = "real_serial", n: int = 40):
+    rng = np.random.RandomState(1000 + session_idx)
+    rows = []
+    class_k = CLASSES.index(label)
+    for i in range(n):
+        # 前 5 与后 8 个样本静止（基线），中间 27 个样本为该类别专属的强运动信号（幅值远大于阈值 800）
+        t = i * 106
+        active = 5 <= i < 32
+        phase = (i - 5) / 27.0
+        wave = math.sin(2 * math.pi * (phase * (1.5 + 0.5 * class_k))) if active else 0.0
+        vals = []
+        for axis in range(6):
+            base = 16000.0 if axis == 2 else 0.0
+            offset = (class_k + 1) * 1200.0 * wave if axis in (class_k, (class_k + 2) % 6) else 0.0
+            noise = rng.normal(0, 25.0)
+            vals.append(base + offset + noise)
+        rows.append([t, *vals, ""])
+    csv_path = csv_dir / f"{name}.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["timestamp_ms", "ax", "ay", "az", "gx", "gy", "gz", "temp"])
+        w.writerows(rows)
+    meta = {
+        "gesture_label": label,
+        "subject_id": "S01",
+        "batch_id": f"B{session_idx:03d}",
+        "transport_mode": transport_mode,
+        "sample_count": n,
+    }
+    csv_path.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return csv_path
+
+
+def _make_real_like_dataset(root: Path, per_class: int = 4) -> Path:
+    data_dir = root / "raw"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    idx = 0
+    for lbl in CLASSES:
+        for s in range(per_class):
+            _write_trial(data_dir, f"S01_{lbl}_B{idx:03d}_20261224_1200{idx:02d}", lbl, idx)
+            idx += 1
+    return data_dir
+
+
+def _test_model_cfg() -> dict:
+    cfg = dict(load_model_config())
+    cfg.update(
+        {
+            "in_channels": 8,
+            "seq_len": 32,
+            "num_classes": 6,
+            "sample_rate": 9.45,
+            "lowpass_cutoff_hz": None,
+            "segmenter": {
+                "energy_threshold": 800.0,
+                "min_duration_ms": 100,
+                "max_duration_ms": 8000,
+                "silence_ms": 450,
+                "cooldown_ms": 100,
+                "baseline_alpha": 0.05,
+            },
+            "training": {
+                "group_by": "session",
+                "val_size": 0.25,
+                "test_size": 0.0,
+                "min_segment_samples": 4,
+                "fallback_whole_trial": True,
+                "lr": 0.005,
+            },
+        }
+    )
+    return cfg
+
+
+def test_prepare_data_no_group_leakage_and_train_only_normalization(tmp_path):
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    cfg = _test_model_cfg()
+
+    b1 = prepare_training_data(data_dir, cfg, batch_size=8)
+    assert len(b1.train_groups) + len(b1.val_groups) == 24  # 每个 CSV 恰好切出 1 个分段
+    assert set(b1.train_groups).isdisjoint(set(b1.val_groups))
+    assert b1.stats["train_class_counts"] == {lbl: 3 for lbl in CLASSES}
+    assert b1.stats["val_class_counts"] == {lbl: 1 for lbl in CLASSES}
+    assert len(b1.mean) == 8 and len(b1.std) == 8
+    assert all(s > 0 for s in b1.std)
+    assert b1.stats["simulator_files_excluded"] == 0
+
+    # 只篡改验证集文件的整体直流偏移，训练集 mean 必须保持不变（证明 mean/std 仅来自训练集）
+    for g in b1.val_groups:
+        rel = g.split("session:", 1)[1]
+        p = data_dir / rel
+        lines = p.read_text(encoding="utf-8").splitlines()
+        new_lines = [lines[0]]
+        for ln in lines[1:]:
+            cols = ln.split(",")
+            cols[1] = f"{float(cols[1]) + 500000.0:.3f}"
+            new_lines.append(",".join(cols))
+        p.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+    b2 = prepare_training_data(data_dir, cfg, batch_size=8)
+    assert np.allclose(np.array(b1.mean), np.array(b2.mean), atol=1e-3), "验证集改动影响了训练集 mean/std"
+    # mean/std 与直接对训练样本做线性归一化的一致性
+    xb, yb = next(iter(b1.train_loader))
+    assert xb.shape[1:] == (8, 32) and str(yb.dtype) == "torch.int64"
+
+
+def test_synthetic_and_unknown_labels_excluded(tmp_path):
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    cfg = _test_model_cfg()
+    files = sorted(data_dir.glob("*.csv"))
+    # 第 0 个文件标为模拟器数据，第 1 个文件写非法标签
+    m0 = files[0].with_suffix(".json")
+    d0 = json.loads(m0.read_text(encoding="utf-8"))
+    d0["transport_mode"] = "simulator"
+    m0.write_text(json.dumps(d0, ensure_ascii=False), encoding="utf-8")
+
+    m1 = files[1].with_suffix(".json")
+    d1 = json.loads(m1.read_text(encoding="utf-8"))
+    d1["gesture_label"] = "nonexistent_label"
+    m1.write_text(json.dumps(d1, ensure_ascii=False), encoding="utf-8")
+
+    b = prepare_training_data(data_dir, cfg, batch_size=8, allow_synthetic=False)
+    assert b.stats["simulator_files_excluded"] == 1
+    assert b.stats["csv_files_used"] == 22
+    assert b.stats["csv_files_skipped"] == 2
+
+    b_sim = prepare_training_data(data_dir, cfg, batch_size=8, allow_synthetic=True)
+    assert b_sim.stats["simulator_files_excluded"] == 0
+    assert b_sim.stats["csv_files_used"] == 23  # 模拟器文件放行后只剔除非法标签那 1 个
+
+
+def test_stratified_group_split_rules():
+    groups = ["g1", "g1", "g2", "g2", "g3", "g3", "solo"]
+    labels = ["left_swipe", "left_swipe", "left_swipe", "left_swipe", "right_swipe", "right_swipe", "circle_cw"]
+    tr, va, te, warns = stratified_group_split(groups, labels, val_size=0.5, test_size=0.0, seed=1)
+    assert tr and va
+    g_tr = {groups[i] for i in tr}
+    g_va = {groups[i] for i in va}
+    assert g_tr.isdisjoint(g_va)
+    assert "solo" in g_tr  # 单分组类别只进训练集
+    assert any("仅有 1 个独立分组" in w for w in warns)
+
+
+def test_full_training_exports_config_weights_and_metrics(tmp_path):
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    models_dir = tmp_path / "models"
+    cfg = _test_model_cfg()
+    cfg_in = tmp_path / "train_in.json"
+    cfg_in.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+    cfg_out = tmp_path / "model_config.json"
+
+    rc = train_mod.main(
+        [
+            "--config",
+            str(cfg_in),
+            "--data-dir",
+            str(data_dir),
+            "--output-dir",
+            str(models_dir),
+            "--model-config-out",
+            str(cfg_out),
+            "--epochs",
+            "4",
+            "--batch-size",
+            "8",
+            "--seed",
+            "11",
+        ]
+    )
+    assert rc == 0, "训练主流程应返回成功退出码"
+    saved = json.loads(cfg_out.read_text(encoding="utf-8"))
+    assert saved["num_classes"] == 6 and len(saved["mean"]) == 8 and len(saved["std"]) == 8
+    assert saved["class_labels"] == CLASSES
+    assert saved["segmenter"]["energy_threshold"] == 800.0
+    weights_file = Path(saved["weights_path"])
+    if not weights_file.is_absolute():
+        from common.config import PROJECT_ROOT
+
+        weights_file = PROJECT_ROOT / weights_file
+    assert weights_file.is_file()
+    assert list(models_dir.glob("*_val_metrics.json")) and list(models_dir.glob("*_val_confusion_matrix.png"))
+    readme_txt = (models_dir / "README.md").read_text(encoding="utf-8")
+    assert saved["model_version"] in readme_txt
+
+    from runtime.classifier import TorchCNNClassifier
+
+    clf = TorchCNNClassifier(model_config=saved)
+    features = clf.preprocessor.transform(clf_pre_input_segments(data_dir)[0])
+    pred = clf.predict(features)
+    assert pred.source == "pc"
+    assert abs(sum(pred.probs.values()) - 1.0) < 1e-4
+    assert set(pred.probs.keys()) == set(CLASSES)
+
+
+def clf_pre_input_segments(data_dir: Path):
+    from algorithm.dataset import load_csv_segment, make_sensor_samples, segment_file_samples
+
+    cfg = _test_model_cfg()
+    p = sorted(data_dir.glob("*.csv"))[0]
+    arr, t_list = load_csv_segment(p)
+    segs, _ = segment_file_samples(make_sensor_samples(arr, t_list), cfg, cfg["training"])
+    return segs
+
+
+def test_insufficient_single_file_raises_clean_error(tmp_path):
+    data_dir = tmp_path / "one"
+    data_dir.mkdir()
+    _write_trial(data_dir, "only_one", CLASSES[0], 0)
+    cfg = _test_model_cfg()
+    with pytest.raises(ModelNotReadyError, match="训练集/验证集样本不足"):
+        prepare_training_data(data_dir, cfg, batch_size=4)

@@ -1,0 +1,102 @@
+{
+  "unconfirmed_notice": "UNCONFIRMED: 波特率(候选921600/115200)、固件库类型、串口命令与文本协议、UTF-8/GBK编码、UART对应USART引脚均未在实物验证；COM3与VID/PID为2026-12-24实测DAPLink CDC端口",
+  "target_mcu": {
+    "family": "STM32F429",
+    "exact_part": "UNCONFIRMED"
+  },
+  "debugger": {
+    "type": "DAPLink",
+    "mode": "Interface",
+    "interface_version": "0253",
+    "usb_interfaces": ["MSD", "CDC", "HID", "WebUSB"],
+    "unique_id": "07000001003500754b0000084e593433a5a5a5a597969908",
+    "unique_id_note": "DAPLink接口硬件标识，非目标MCU序列号；不要求出现在Windows InstanceId中",
+    "msd_safety": "DAPLink U盘(实测盘符E:,不固定)仅用于手动拖入.hex烧录；严禁当作传感器数据源、严禁自动写入或升级固件"
+  },
+  "imu": {
+    "model": "MPU6050",
+    "address_7bit": 104,
+    "i2c": {
+      "primary_guide_pins": { "scl": "PB10", "sda": "PB11", "peripheral_hint": "I2C2" },
+      "lecture_example_pins": { "scl": "PB6", "sda": "PB7", "peripheral_hint": "I2C1" },
+      "status": "GUIDE_PRIMARY_FIRMWARE_UNVERIFIED",
+      "confirm_todo": "TODO(CONFIRM/A): 若使用老师预烧固件，必须核对固件源码里的 I2C 初始化实例与引脚；若预烧固件写死 PB6/PB7，接线必须与固件一致"
+    }
+  },
+  "serial": {
+    "port": null,
+    "observed_daplink_com": "COM3",
+    "observed_daplink_note": "2026-12-24 用户机器实测 DAPLink CDC 为 COM3 (VID_0D28&PID_0204, MI_01)；换电脑或重插仍应优先按 VID/PID 枚举自动预选",
+    "daplink_vid": 3368,
+    "daplink_vid_note": "0x0D28 = 十进制3368（source.md 补充中十进制3344为笔误，pyserial实测 p.vid=3368）",
+    "daplink_pid": 516,
+    "known_non_project_ports": [
+      { "hwid_substring": "BTHENUM", "tag": "BLUETOOTH_IGNORE", "note": "蓝牙串口，非本项目默认设备（如实测 COM5/COM6）" }
+    ],
+    "baudrate": 115200,
+    "baudrate_candidates": [115200, 921600],
+    "baudrate_verified": 115200,
+    "data_bits": 8,
+    "parity": "N",
+    "stop_bits": 1,
+    "flow_control": "none",
+    "encoding_candidates": ["utf-8", "gbk"],
+    "timeout_s": 0.05,
+    "poll_interval_ms": 10,
+    "zero_byte_warn_ms": 5000
+  },
+  "protocol": {
+    "profile": "measured_acel_gyro_6ch_plus_lecture_fallback",
+    "status": "BAUD_115200_AND_ASCII_FORMAT_VERIFIED_20261224_COMMANDS_UNCONFIRMED",
+    "measured_firmware_20261224": {
+      "port_at_test": "COM3",
+      "baudrate": 115200,
+      "line_ending": "\n",
+      "line_format": "Acel: <ax> <ay> <az>    Gyro: <gx> <gy> <gz>（6个整数，无温度字段）",
+      "example_line": "Acel:       6   -7068  -14026    Gyro:     -76       2     -26",
+      "passive_capture_stats": "10秒收6300字节/100行，LF结尾100行CRLF为0，0行非匹配、0残缺尾行；921600下10秒收15967字节乱码0换行",
+      "mean_period_ms": 105.85,
+      "measured_rate_hz": 9.45,
+      "rate_note": "实测每行间隔 min100ms/median106ms/mean105.85ms（非课件假设的100Hz，约为固件HAL_Delay(100)+读取打印耗时）",
+      "auto_stream_on_powerup": true,
+      "command_protocol": "UNCONFIRMED：固件无需命令即自动连续输出；未向真机发送过开始/停止/校准命令，响应行为未知",
+      "static_check": "静止加速度约(16,-7066,-14026)，模长约15706 LSB≈0.96g（与±2g量程16384 LSB/g接近，量程未读源码确认）",
+      "encoding": "纯 ASCII（无中文字节，编码不存在 UTF-8/GBK 歧义）"
+    },
+    "extra_sample_patterns": [
+      "^\\s*Acel:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+Gyro:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s*$"
+    ],
+    "nominal_sample_period_ms": 106,
+    "real_serial_auto_send_commands": false,
+    "real_serial_auto_send_note": "真实固件实测上电自动连续发数据，默认只收不发：界面开始/停止采集只控制本地识别引擎不往串口写命令字节，校准命令未确认前对真实串口禁发；模拟器仍正常收发开始/结束命令",
+    "temp_input_mode": "already_celsius",
+    "temp_note_measured": "实测预烧固件 Acel/Gyro 行无温度字段，解析结果 temp=None（CSV 温度列留空），不编造温度值",
+    "temp_unit_note": "温度已是摄氏度浮点数(如26.65)，上位机直接float保存，严禁再次执行 raw/340.0+36.53；仅当确认固件发原始温度整数时才改为 raw_register",
+    "acc_gyro_unit": "raw_lsb_unverified_range",
+    "encoding": "utf-8",
+    "encoding_candidates": ["utf-8", "gbk"],
+    "command_encoding": "utf-8",
+    "command_encoding_note": "课件示例未确认；Keil源码若存为GBK/ANSI则字面量可能是GBK字节，需用原始抓包或源码核对",
+    "line_ending": "\n",
+    "start_command": "开始",
+    "stop_command": "结束",
+    "calibrate_command": "校准",
+    "command_status_note": "课件示例功能举例(未确认)；被动接收默认打开串口不自动发任何命令，仅用户点击按钮时发送",
+    "max_line_bytes": 512,
+    "error_history_limit": 100,
+    "sample_regex": "^\\s*加速度[:：]\\s*([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+陀螺仪\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+温度\\s+([-+]?\\d+(?:\\.\\d+)?)\\s*$"
+  },
+  "ui": {
+    "plot_max_points": 20000,
+    "plot_window_s": 20.0,
+    "plot_refresh_ms": 40,
+    "sample_rate_window": 200,
+    "default_username": "admin",
+    "default_password": "123456"
+  },
+  "online": {
+    "queue_maxsize": 256,
+    "confidence_threshold": 0.6,
+    "cooldown_ms": 1500
+  }
+}

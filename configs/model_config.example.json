@@ -1,0 +1,30 @@
+{
+  "_comment": "复制为 model_config.json 后修改；mean/std 长度必须等于 in_channels；weights_path 指向训练导出的真实权重，不存在时禁止伪造推理结果",
+  "model_version": "cnn1d_v1_untrained",
+  "in_channels": 8,
+  "seq_len": 128,
+  "sample_rate": 10,
+  "num_classes": 6,
+  "mean": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "std": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "confidence_threshold": 0.6,
+  "cooldown_ms": 1500,
+  "weights_path": "models/best_model.pt",
+  "dropout": 0.3,
+  "segmenter": {
+    "energy_threshold": 500.0,
+    "min_duration_ms": 150,
+    "max_duration_ms": 1500,
+    "silence_ms": 200,
+    "cooldown_ms": 500,
+    "baseline_alpha": 0.05
+  },
+  "training": {
+    "group_by": "session",
+    "val_size": 0.2,
+    "test_size": 0.0,
+    "min_segment_samples": 4,
+    "fallback_whole_trial": true,
+    "lr": 0.001
+  }
+}

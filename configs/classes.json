@@ -1,0 +1,10 @@
+{
+  "classes": [
+    { "id": 0, "label": "left_swipe", "display_name": "向左挥" },
+    { "id": 1, "label": "right_swipe", "display_name": "向右挥" },
+    { "id": 2, "label": "up_swipe", "display_name": "向上挥" },
+    { "id": 3, "label": "down_swipe", "display_name": "向下挥" },
+    { "id": 4, "label": "circle_cw", "display_name": "顺时针画圆" },
+    { "id": 5, "label": "other", "display_name": "其他/非目标手势" }
+  ]
+}
