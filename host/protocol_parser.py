@@ -18,7 +18,7 @@ MEASURED_ACEL_GYRO_PATTERN = (
     r"^\s*Acel:\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+"
     r"Gyro:\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s*$"
 )
-DEFAULT_STATUS_PREFIXES = ("正在采集", "结束采集", "校准", "模拟器", "就绪", "STAT", "OK")
+DEFAULT_STATUS_PREFIXES = ("正在采集", "结束采集", "校准", "就绪", "STAT", "OK")
 
 
 def build_start_command(
@@ -36,16 +36,6 @@ def build_stop_command(
 ) -> bytes:
     cfg = load_app_config()["protocol"]
     text = command if command is not None else cfg["stop_command"]
-    enc = encoding or cfg.get("command_encoding") or cfg.get("encoding", "utf-8")
-    le = line_ending if line_ending is not None else cfg.get("line_ending", "\n")
-    return (text + le).encode(enc)
-
-
-def build_calibrate_command(
-    encoding: str | None = None, line_ending: str | None = None, command: str | None = None
-) -> bytes:
-    cfg = load_app_config()["protocol"]
-    text = command if command is not None else cfg["calibrate_command"]
     enc = encoding or cfg.get("command_encoding") or cfg.get("encoding", "utf-8")
     le = line_ending if line_ending is not None else cfg.get("line_ending", "\n")
     return (text + le).encode(enc)

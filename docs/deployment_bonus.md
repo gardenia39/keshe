@@ -81,4 +81,4 @@ Python `Preprocessor` 做了线性插值重采样到 128 点、通道模长拼�
 
 ## 5. 额外加分项二：手势触发外部交互（PPT 翻页）简述
 
-代码框架在 `runtime/interaction.py` 的 `InteractionController`：默认 `enabled=False`，`handle_prediction` 只做映射、冷却与日志提示，不发送任何键盘事件。真正接入 PPT 翻页（如 `left_swipe → prev_slide` 发送 `PageUp`，`right_swipe → next_slide` 发送 `PageDown`）属于 `IMPL/D` 待办：需引入经小组确认的按键库、增加人工启用开关与前台窗口确认机制（只在放映窗口或用户显式开启时生效），并且只处理 `source` 明确、非拒识的高置信标签。在完成安全确认前，本工程绝不自动操控电脑键盘鼠标。
+当前主程序不包含自动键盘/PPT 翻页控制，也不引入未确认的按键库。若后续要接入 PPT 翻页（如 `left_swipe → PageUp`，`right_swipe → PageDown`），需引入经小组确认的按键库、增加人工启用开关与前台窗口确认机制（只在放映窗口或用户显式开启时生效），并且只处理 `source` 明确、非拒识的高置信标签。在完成安全确认前，本工程绝不自动操控电脑键盘鼠标。

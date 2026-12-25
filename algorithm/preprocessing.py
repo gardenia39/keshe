@@ -21,6 +21,7 @@ class Preprocessor:
         std=None,
         sample_rate: float = 100.0,
         lowpass_cutoff_hz: float | None = None,
+        remove_baseline: bool = False,
     ) -> None:
         if in_channels not in (6, 8):
             raise ConfigError(f"in_channels 仅支持 6 或 8，当前为 {in_channels}")
@@ -33,6 +34,7 @@ class Preprocessor:
         self.seq_len = int(seq_len)
         self.sample_rate = float(sample_rate)
         self.lowpass_cutoff_hz = None if lowpass_cutoff_hz is None else float(lowpass_cutoff_hz)
+        self.remove_baseline = bool(remove_baseline)
 
         # TODO(IMPL/B): 从训练集所有窗口计算逐通道 mean/std 并写回 model_config.json | 输入: group_split 划分后的训练集预处理前窗口张量 | 输出: Preprocessor 的 mean/std 参数及 configs/model_config.json | 验收: 训练与在线推理加载同一组 mean/std 且长度等于 in_channels，验证/测试集不参与统计
         self.mean = self._check_vector(mean, np.zeros, "mean")
@@ -57,6 +59,7 @@ class Preprocessor:
             std=cfg.get("std"),
             sample_rate=float(cfg.get("sample_rate", 100.0)),
             lowpass_cutoff_hz=cfg.get("lowpass_cutoff_hz"),
+            remove_baseline=bool(cfg.get("remove_baseline", False)),
         )
 
     def _to_array(self, segment: RawSegment | np.ndarray | Sequence[SensorSample]) -> tuple[np.ndarray, bool]:
@@ -100,6 +103,11 @@ class Preprocessor:
         # TODO(TUNE/B): 确定低通滤波器类型、截止频率以及离线零相位与在线因果滤波的一致性方案 | 输入: 原始传感器频谱分析与在线分段延迟预算 | 输出: Preprocessor 的 lowpass_cutoff_hz 与 _lowpass 实现 | 验收: 离线训练与在线推理对同一窗口输出最大绝对误差小于约定阈值
         if self.lowpass_cutoff_hz is not None:
             arr = self._lowpass(arr)
+
+        if self.remove_baseline:
+            # 逐段减去 6 轴均值：消除重力方向分量（不同朝向/摆放 az 差几万 LSB）与陀螺零偏，避免模型只吃重力基线
+            arr = arr.copy()
+            arr[:, :6] = arr[:, :6] - arr[:, :6].mean(axis=0, keepdims=True)
 
         n = arr.shape[0]
         old_x = np.linspace(0.0, 1.0, num=n)

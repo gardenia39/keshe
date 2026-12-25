@@ -12,16 +12,16 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
         self._zero_byte_warned = False
 
         self.setWindowTitle("基于 STM32F429 与 MPU6050 的手势识别系统 - 主界面")
-        self.resize(1280, 900)
+        self.resize(1360, 980)
         self._build_ui()
         self._connect_signals()
         self.controller.auto_load_real_model()
@@ -88,29 +88,45 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
         central = QWidget()
-        grid = QGridLayout(central)
+        central.setStyleSheet(
+            "QGroupBox { border: 1px solid #c8ccd0; border-radius: 6px; margin-top: 12px; background: #ffffff; }"
+            "QGroupBox::title { font-weight: bold; subcontrol-origin: margin; left: 10px; padding: 0 5px; }"
+        )
+        outer = QHBoxLayout(central)
+        outer.setContentsMargins(12, 8, 12, 10)
+        outer.setSpacing(12)
         scroll.setWidget(central)
         self.setCentralWidget(scroll)
 
-        # 1. 连接与参数区
-        conn_box = QGroupBox("1. 真实串口连接与参数（仅真实串口；115200 与 Acel/Gyro 格式已实测）")
+        left_col = QVBoxLayout()
+        left_col.setSpacing(8)
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        outer.addLayout(left_col, 6)
+        outer.addLayout(right_col, 5)
+
+        # 1. 串口连接（保留真实串口查看实时波形；硬件控制与采集状态区已移除）
+        conn_box = QGroupBox("1. 串口连接（仅用于查看实时串口波形，非必需）")
         form1 = QFormLayout(conn_box)
-        port_row = QHBoxLayout()
+        form1.setContentsMargins(12, 14, 12, 10)
+        form1.setVerticalSpacing(6)
         self.port_combo = QComboBox()
         self.port_combo.setEditable(True)
-        self.refresh_ports_btn = QPushButton("刷新串口")
+        self.refresh_ports_btn = QPushButton("刷新")
+        port_row = QHBoxLayout()
+        port_row.setContentsMargins(0, 0, 0, 0)
         port_row.addWidget(self.port_combo, 1)
         port_row.addWidget(self.refresh_ports_btn)
-        port_wrap = QWidget()
-        port_wrap.setLayout(port_row)
         self.port_hint_label = QLabel("")
         self.port_hint_label.setWordWrap(True)
+        self.port_hint_label.setStyleSheet("color: #555555; font-size: 12px;")
         port_col = QVBoxLayout()
-        port_col.addWidget(port_wrap)
+        port_col.setContentsMargins(0, 0, 0, 0)
+        port_col.setSpacing(2)
+        port_col.addLayout(port_row)
         port_col.addWidget(self.port_hint_label)
-        port_col_wrap = QWidget()
-        port_col_wrap.setLayout(port_col)
         self.baud_combo = QComboBox()
         self.baud_combo.setEditable(True)
         baud_cands = self.controller.app_config.get("serial", {}).get("baudrate_candidates", [921600, 115200])
@@ -123,100 +139,129 @@ class MainWindow(QMainWindow):
         self.open_btn = QPushButton("打开连接")
         self.close_conn_btn = QPushButton("关闭连接")
         conn_btns = QHBoxLayout()
+        conn_btns.setContentsMargins(0, 0, 0, 0)
         conn_btns.addWidget(self.open_btn)
         conn_btns.addWidget(self.close_conn_btn)
         conn_wrap = QWidget()
         conn_wrap.setLayout(conn_btns)
         self.conn_status_label = QLabel("未连接")
         self.conn_status_label.setWordWrap(True)
-        form1.addRow("串口号：", port_col_wrap)
+        self.link_stats_label = QLabel("实时数据：未连接串口")
+        self.link_stats_label.setStyleSheet("color: #444444;")
+        form1.addRow("串口号：", port_col)
         form1.addRow("波特率：", self.baud_combo)
-        form1.addRow("文本编码：", self.encoding_combo)
-        form1.addRow("连接操作：", conn_wrap)
-        form1.addRow("连接状态：", self.conn_status_label)
-        grid.addWidget(conn_box, 0, 0)
+        form1.addRow("编码：", self.encoding_combo)
+        form1.addRow("连接：", conn_wrap)
+        form1.addRow("状态：", self.conn_status_label)
+        form1.addRow("数据：", self.link_stats_label)
+        conn_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        left_col.addWidget(conn_box, 0)
 
-        # 2. 硬件控制区
-        hw_box = QGroupBox("2. 硬件控制与采集状态")
-        form2 = QFormLayout(hw_box)
-        hw_btns = QHBoxLayout()
-        self.start_acq_btn = QPushButton("开始采集")
-        self.stop_acq_btn = QPushButton("停止采集")
-        self.calibrate_btn = QPushButton("零偏校准")
-        hw_btns.addWidget(self.start_acq_btn)
-        hw_btns.addWidget(self.stop_acq_btn)
-        hw_btns.addWidget(self.calibrate_btn)
-        hw_wrap = QWidget()
-        hw_wrap.setLayout(hw_btns)
-        self.rate_label = QLabel("0.0 Hz")
-        self.sample_count_label = QLabel("0")
-        self.error_label = QLabel("解析错误 0 | 队列丢弃 0")
-        self.error_label.setWordWrap(True)
-        form2.addRow("采集控制：", hw_wrap)
-        form2.addRow("当前采样频率：", self.rate_label)
-        form2.addRow("累计样本数：", self.sample_count_label)
-        form2.addRow("解析状态：", self.error_label)
-        grid.addWidget(hw_box, 0, 1)
+        # 2. 离线数据文件识别（用户提供 CSV 的主入口）
+        off_box = QGroupBox("2. 离线数据文件识别（用户直接提供 CSV）")
+        ov = QVBoxLayout(off_box)
+        ov.setContentsMargins(12, 14, 12, 10)
+        ov.setSpacing(6)
+        off_btns = QHBoxLayout()
+        self.select_file_btn = QPushButton("选择 CSV 文件")
+        self.recognize_file_btn = QPushButton("开始识别")
+        self.recognize_file_btn.setStyleSheet("font-weight: bold; padding: 5px 16px;")
+        self.recognize_file_btn.setToolTip("对选中的 CSV 文件运行真实模型识别，结果同步显示在右侧识别面板")
+        off_btns.addWidget(self.select_file_btn)
+        off_btns.addWidget(self.recognize_file_btn)
+        off_btns.addStretch(1)
+        self.offline_path_label = QLabel("未选择文件（默认目录 data/raw，选择后自动绘制波形）")
+        self.offline_path_label.setWordWrap(True)
+        self.offline_result_label = QLabel("结果提示：请选择 CSV 文件后点击“开始识别”")
+        self.offline_result_label.setWordWrap(True)
+        self.offline_result_label.setStyleSheet(
+            "color: #37474f; background: #f2f5f8; border: 1px solid #dde3ea; border-radius: 4px; padding: 6px;"
+        )
+        ov.addLayout(off_btns)
+        ov.addWidget(self.offline_path_label)
+        ov.addWidget(self.offline_result_label)
+        off_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        left_col.addWidget(off_box, 0)
 
         # 3. 波形显示区
         ui_cfg = self.controller.app_config.get("ui", {})
         window_s = float(ui_cfg.get("plot_window_s", 20.0))
-        plot_box = QGroupBox("3. 波形显示区（每通道独立纵轴；暂停刷新/显示模式不影响记录与识别原始数据）")
+        plot_box = QGroupBox("3. 波形显示区（每通道独立纵轴）")
         plot_layout = QVBoxLayout(plot_box)
+        plot_layout.setContentsMargins(12, 14, 12, 10)
+        plot_layout.setSpacing(6)
         plot_top = QHBoxLayout()
+        plot_top.setContentsMargins(0, 0, 0, 0)
         self.pause_plot_btn = QPushButton("暂停刷新显示")
         self.clear_plot_btn = QPushButton("清空曲线")
         self.plot_mode_combo = QComboBox()
         self.plot_mode_combo.addItems(list(PLOT_MODES))
-        self.plot_mode_combo.setToolTip("去基线偏移：减去各通道窗口中位数，突出动作变化（推荐看加速度波动）；仅改变绘图显示，CSV与模型仍用原始LSB")
+        self.plot_mode_combo.setToolTip("去基线偏移：减去各通道窗口中位数，突出动作变化；仅改变绘图显示，不改变模型输入原始 LSB")
         self.auto_follow_check = QCheckBox("自动跟随时间")
         self.auto_follow_check.setChecked(True)
-        self.auto_follow_check.setToolTip("勾选：显示最近固定时间窗口且横轴 >= 0；在任意通道行滚轮缩放或左右拖动会自动取消勾选并固定当前视角（只缩放时间轴，纵轴始终自适应不截断）")
-        self.plot_info_label = QLabel(f"默认窗口 {window_s:.0f} 秒，横轴零点固定、不出现负刻度；滚轮仅缩放时间轴，纵轴自动适配，勾选自动跟随可恢复实时窗口")
-        self.plot_info_label.setWordWrap(True)
+        self.auto_follow_check.setToolTip("勾选：显示最近固定时间窗口且横轴 >= 0；滚轮缩放或左右拖动会自动取消勾选并固定当前视角")
         plot_top.addWidget(self.pause_plot_btn)
         plot_top.addWidget(self.clear_plot_btn)
         plot_top.addWidget(QLabel("显示模式："))
         plot_top.addWidget(self.plot_mode_combo)
         plot_top.addWidget(self.auto_follow_check)
-        plot_layout.addLayout(plot_top)
-        info_row = QHBoxLayout()
-        info_row.addWidget(self.plot_info_label, 1)
-        plot_layout.addLayout(info_row)
+        plot_top.addStretch(1)
+        self.plot_info_label = QLabel(f"默认窗口 {window_s:.0f} 秒；滚轮仅缩放时间轴，纵轴自动适配")
+        self.plot_info_label.setWordWrap(True)
+        self.plot_info_label.setStyleSheet("color: #555555; font-size: 12px;")
         self.six_plot = SixChannelPlot(window_s=window_s)
+        plot_layout.addLayout(plot_top)
+        plot_layout.addWidget(self.plot_info_label)
         plot_layout.addWidget(self.six_plot)
-        grid.addWidget(plot_box, 1, 0, 1, 2)
+        plot_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        left_col.addWidget(plot_box, 0)
 
-        # 4. 数据集采集区
-        rec_box = QGroupBox("4. 数据集采集（仅保存未滤波原始值）")
-        form4 = QFormLayout(rec_box)
-        self.gesture_combo = QComboBox()
-        for lbl in self.classes.labels:
-            self.gesture_combo.addItem(self.classes.display_name_for(lbl), userData=lbl)
-        self.subject_edit = QLineEdit("S01")
-        self.batch_edit = QLineEdit("B01")
-        self.start_rec_btn = QPushButton("开始记录")
-        self.stop_rec_btn = QPushButton("停止记录")
-        rec_btn_row = QHBoxLayout()
-        rec_btn_row.addWidget(self.start_rec_btn)
-        rec_btn_row.addWidget(self.stop_rec_btn)
-        rec_wrap = QWidget()
-        rec_wrap.setLayout(rec_btn_row)
-        self.record_path_label = QLabel("尚未开始记录")
-        self.record_path_label.setWordWrap(True)
-        form4.addRow("手势标签：", self.gesture_combo)
-        form4.addRow("受试者编号：", self.subject_edit)
-        form4.addRow("采集批次：", self.batch_edit)
-        form4.addRow("记录操作：", rec_wrap)
-        form4.addRow("保存路径：", self.record_path_label)
-        grid.addWidget(rec_box, 2, 0)
+        # 4. 原始接收监视（吸收左栏剩余高度，避免底部留白）
+        raw_box = QGroupBox("4. 原始接收监视（串口原始字节）")
+        rv = QVBoxLayout(raw_box)
+        rv.setContentsMargins(12, 14, 12, 10)
+        rv.setSpacing(6)
+        raw_opts = QHBoxLayout()
+        raw_opts.setContentsMargins(0, 0, 0, 0)
+        self.raw_mode_combo = QComboBox()
+        self.raw_mode_combo.addItems(["ASCII", "HEX"])
+        self.raw_encoding_combo = QComboBox()
+        self.raw_encoding_combo.addItems(["utf-8", "gbk"])
+        self.raw_encoding_combo.setCurrentText(self.controller.app_config.get("protocol", {}).get("encoding", "utf-8"))
+        self.raw_parsed_only_check = QCheckBox("只看解析数据")
+        self.raw_parsed_only_check.setToolTip("勾选：仅显示符合数据行格式的行；不勾：显示全部原始行与状态文本")
+        self.clear_raw_btn = QPushButton("清空")
+        self.raw_rate_label = QLabel("0 B/s | 0 行/s")
+        raw_opts.addWidget(QLabel("格式："))
+        raw_opts.addWidget(self.raw_mode_combo)
+        raw_opts.addWidget(QLabel("编码："))
+        raw_opts.addWidget(self.raw_encoding_combo)
+        raw_opts.addWidget(self.raw_parsed_only_check)
+        raw_opts.addWidget(self.clear_raw_btn)
+        raw_opts.addStretch(1)
+        raw_opts.addWidget(self.raw_rate_label)
+        self.raw_view_edit = QPlainTextEdit()
+        self.raw_view_edit.setReadOnly(True)
+        self.raw_view_edit.setMaximumBlockCount(500)
+        self.raw_view_edit.setMinimumHeight(100)
+        self.raw_view_edit.setPlaceholderText("打开串口连接后此处显示原始接收字节；HEX 模式按行显示十六进制")
+        rv.addLayout(raw_opts)
+        rv.addWidget(self.raw_view_edit, 1)
+        left_col.addWidget(raw_box, 1)
 
-        # 5. 识别结果区
+        # 5. 识别结果与历史记录（右栏主卡片，历史表格纵向拉伸）
         pred_box = QGroupBox("5. 识别结果与历史记录")
         pv = QVBoxLayout(pred_box)
+        pv.setContentsMargins(12, 14, 12, 12)
+        pv.setSpacing(7)
         self.mode_badge = ModeBadge()
         pv.addWidget(self.mode_badge)
+        self.realtime_check = QCheckBox("串口实时识别（打开连接后自动开启，检测到动作结束即判断）")
+        self.realtime_check.setChecked(self.controller.is_acquiring)
+        self.realtime_check.setToolTip("勾选后连接串口即实时检测动作分段并自动识别；取消勾选可暂停实时识别（例如专心查看 CSV 文件识别结果时）")
+        pv.addWidget(self.realtime_check)
         model_row = QHBoxLayout()
+        model_row.setContentsMargins(0, 0, 0, 0)
         self.load_model_btn = QPushButton("加载/刷新真实模型")
         self.load_model_btn.setToolTip("读取训练导出的 configs/model_config.json 与其 weights_path；训练完成后点此即可热加载，无需重启界面")
         self.model_status_label = QLabel("未加载真实模型：当前为占位分类器（输出非模型识别结果）")
@@ -224,89 +269,48 @@ class MainWindow(QMainWindow):
         self.model_status_label.setStyleSheet("color: #7f4f00;")
         model_row.addWidget(self.load_model_btn)
         model_row.addWidget(self.model_status_label, 1)
-        model_wrap = QWidget()
-        model_wrap.setLayout(model_row)
-        pv.addWidget(model_wrap)
-        self.big_result_label = QLabel("等待动作片段…")
-        self.big_result_label.setAlignment(self.mode_badge.alignment())
-        self.big_result_label.setStyleSheet("font-size: 28px; font-weight: bold; padding: 8px;")
+        pv.addLayout(model_row)
+        self.big_result_label = QLabel("请选择 CSV 文件并点击“开始识别”")
+        self.big_result_label.setAlignment(Qt.AlignCenter)
+        self.big_result_label.setWordWrap(True)
+        self.big_result_label.setStyleSheet("font-size: 24px; font-weight: bold; padding: 6px; color: #263238;")
         self.conf_bar = QProgressBar()
         self.conf_bar.setRange(0, 100)
         self.conf_bar.setValue(0)
         self.conf_bar.setFormat("置信度 %p%")
+        self.conf_bar.setMaximumHeight(20)
         pv.addWidget(self.big_result_label)
         pv.addWidget(self.conf_bar)
         self.prob_table = QTableWidget(len(self.classes.labels), 3)
         self.prob_table.setHorizontalHeaderLabels(["英文标签", "中文名称", "概率"])
         self.prob_table.verticalHeader().setVisible(False)
+        self.prob_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.prob_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         for row, lbl in enumerate(self.classes.labels):
             self.prob_table.setItem(row, 0, QTableWidgetItem(lbl))
             self.prob_table.setItem(row, 1, QTableWidgetItem(self.classes.display_name_for(lbl)))
             self.prob_table.setItem(row, 2, QTableWidgetItem("0.0%"))
-        self.prob_table.setMinimumHeight(180)
-        self.prob_table.setMaximumHeight(210)
+        self.prob_table.setFixedHeight(205)
         pv.addWidget(self.prob_table)
         self.history_table = QTableWidget(0, 4)
         self.history_table.setHorizontalHeaderLabels(["时间", "手势", "置信度", "来源"])
         self.history_table.verticalHeader().setVisible(False)
-        self.history_table.setMinimumHeight(150)
-        pv.addWidget(self.history_table)
-        grid.addWidget(pred_box, 2, 1)
+        self.history_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.history_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.history_table.setMinimumHeight(180)
+        pv.addWidget(self.history_table, 1)
+        right_col.addWidget(pred_box, 1)
 
-        # 6. 离线识别区 + 日志
-        off_box = QGroupBox("6. 离线数据文件单个识别（未加载真实模型时不输出识别结果）")
-        ov = QVBoxLayout(off_box)
-        off_btns = QHBoxLayout()
-        self.select_file_btn = QPushButton("选择 CSV 文件")
-        self.recognize_file_btn = QPushButton("单个文件识别")
-        off_btns.addWidget(self.select_file_btn)
-        off_btns.addWidget(self.recognize_file_btn)
-        self.offline_path_label = QLabel("未选择文件（位于 data/raw 的 CSV 可直接选用）")
-        self.offline_path_label.setWordWrap(True)
-        self.offline_result_label = QLabel("结果提示：尚未执行离线识别")
-        self.offline_result_label.setWordWrap(True)
-        self.offline_result_label.setStyleSheet("color: #7f4f00;")
-        ov.addLayout(off_btns)
-        ov.addWidget(self.offline_path_label)
-        ov.addWidget(self.offline_result_label)
-        grid.addWidget(off_box, 3, 0, 1, 2)
-
-        raw_box = QGroupBox("原始接收监视（未过解析器的原始字节，用于联调确认真实波特率/编码/协议）")
-        rv = QVBoxLayout(raw_box)
-        raw_opts = QHBoxLayout()
-        self.raw_mode_combo = QComboBox()
-        self.raw_mode_combo.addItems(["ASCII", "HEX"])
-        self.raw_encoding_combo = QComboBox()
-        self.raw_encoding_combo.addItems(["utf-8", "gbk"])
-        self.raw_encoding_combo.setCurrentText(self.controller.app_config.get("protocol", {}).get("encoding", "utf-8"))
-        self.raw_parsed_only_check = QCheckBox("只显示解析后的传感器数据")
-        self.raw_parsed_only_check.setToolTip("勾选：仅显示符合数据行正则的行；不勾：显示全部原始行与状态文本")
-        self.clear_raw_btn = QPushButton("清空监视")
-        self.raw_rate_label = QLabel("字节速率 0 B/s | 行速率 0 行/s")
-        raw_opts.addWidget(QLabel("显示格式："))
-        raw_opts.addWidget(self.raw_mode_combo)
-        raw_opts.addWidget(QLabel("解码编码："))
-        raw_opts.addWidget(self.raw_encoding_combo)
-        raw_opts.addWidget(self.raw_parsed_only_check)
-        raw_opts.addWidget(self.clear_raw_btn)
-        raw_opts.addWidget(self.raw_rate_label, 1)
-        self.raw_view_edit = QPlainTextEdit()
-        self.raw_view_edit.setReadOnly(True)
-        self.raw_view_edit.setMaximumBlockCount(500)
-        self.raw_view_edit.setMinimumHeight(110)
-        self.raw_view_edit.setPlaceholderText("打开连接后此处显示原始接收字节；HEX 模式按行显示十六进制")
-        rv.addLayout(raw_opts)
-        rv.addWidget(self.raw_view_edit)
-        grid.addWidget(raw_box, 4, 0, 1, 2)
-
-        log_box = QGroupBox("运行状态与协议日志")
+        # 6. 运行状态与协议日志
+        log_box = QGroupBox("6. 运行状态与协议日志")
         lv = QVBoxLayout(log_box)
+        lv.setContentsMargins(12, 14, 12, 10)
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
         self.log_edit.setMaximumBlockCount(300)
-        self.log_edit.setMinimumHeight(90)
+        self.log_edit.setFixedHeight(135)
         lv.addWidget(self.log_edit)
-        grid.addWidget(log_box, 5, 0, 1, 2)
+        right_col.addWidget(log_box, 0)
 
     def _connect_signals(self) -> None:
         self.refresh_ports_btn.clicked.connect(lambda: self._refresh_ports(reset_manual=True))
@@ -321,26 +325,21 @@ class MainWindow(QMainWindow):
         self.clear_raw_btn.clicked.connect(self._clear_raw_view)
         self.open_btn.clicked.connect(self._on_open_connection)
         self.close_conn_btn.clicked.connect(self.controller.close_connection)
-        self.start_acq_btn.clicked.connect(self.controller.start_acquisition)
-        self.stop_acq_btn.clicked.connect(self.controller.stop_acquisition)
-        self.calibrate_btn.clicked.connect(self.controller.send_calibrate)
         self.pause_plot_btn.clicked.connect(self._on_pause_plot)
         self.clear_plot_btn.clicked.connect(self._on_clear_plot)
         self.plot_mode_combo.currentTextChanged.connect(self._on_plot_mode_changed)
         self.auto_follow_check.toggled.connect(self._on_auto_follow_toggled)
         self.six_plot.manual_range_changed.connect(self._on_plot_manual_range)
-        self.start_rec_btn.clicked.connect(self._on_start_recording)
-        self.stop_rec_btn.clicked.connect(self.controller.stop_recording)
         self.select_file_btn.clicked.connect(self._on_select_file)
         self.recognize_file_btn.clicked.connect(self._on_recognize_file)
         self.load_model_btn.clicked.connect(self._on_load_model_clicked)
+        self.realtime_check.toggled.connect(self._on_realtime_toggled)
 
         c = self.controller
         c.prediction_ready.connect(self._on_prediction)
         c.status_message.connect(self._append_log)
         c.connection_changed.connect(self._on_connection_changed)
         c.acquisition_changed.connect(self._on_acquisition_changed)
-        c.recording_changed.connect(self._on_recording_changed)
         c.parse_stats_changed.connect(self._on_parse_stats)
         c.offline_result.connect(self._on_offline_result)
         c.raw_bytes_received.connect(self._on_raw_bytes)
@@ -483,30 +482,47 @@ class MainWindow(QMainWindow):
     def _on_pause_plot(self) -> None:
         self._plot_paused = not self._plot_paused
         self.pause_plot_btn.setText("恢复刷新显示" if self._plot_paused else "暂停刷新显示")
-        self.plot_info_label.setText("显示已暂停（底层采集/记录仍在继续）" if self._plot_paused else "显示已恢复")
-
-    def _on_start_recording(self) -> None:
-        meta = {
-            "subject_id": self.subject_edit.text().strip() or "S01",
-            "gesture_label": str(self.gesture_combo.currentData()),
-            "batch_id": self.batch_edit.text().strip() or "B01",
-            "transport_mode": "real_serial",
-            "nominal_sample_period_ms": self.controller.app_config.get("protocol", {}).get("nominal_sample_period_ms", 106),
-            "baudrate_config": self.baud_combo.currentText(),
-            "encoding": self.encoding_combo.currentText(),
-            "note": "真实串口采集的原始 LSB 数据",
-        }
-        try:
-            self.controller.start_recording(meta)
-        except Exception as exc:
-            self._append_log(f"开始记录失败: {exc}")
+        if self._plot_paused:
+            self.plot_info_label.setText("实时波形刷新已暂停（不影响文件识别）")
+        else:
+            self.plot_info_label.setText("已恢复串口实时波形刷新")
+            self._refresh_waveform(force=True)
 
     def _on_select_file(self) -> None:
         default_dir = str(PROJECT_ROOT / "data" / "raw")
-        path, _ = QFileDialog.getOpenFileName(self, "选择已保存的采集 CSV", default_dir, "CSV 文件 (*.csv)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择数据 CSV 文件", default_dir, "CSV 文件 (*.csv)")
         if path:
             self._selected_csv = path
-            self.offline_path_label.setText(path)
+            self.offline_path_label.setText(f"已选择：{Path(path).name}")
+            self.offline_path_label.setToolTip(path)
+            self._show_csv_waveform(path)
+
+    def _show_csv_waveform(self, path: str) -> None:
+        try:
+            import numpy as np
+            from algorithm.dataset import load_csv_segment
+
+            arr, t_list = load_csv_segment(path)
+        except Exception as exc:
+            self.plot_info_label.setText(f"CSV 波形读取失败：{exc}")
+            self._append_log(f"CSV 波形读取失败: {exc}")
+            return
+        if len(t_list) < 2:
+            self.plot_info_label.setText("CSV 有效数据行不足 2 行，无法绘制波形")
+            return
+        t = np.asarray(t_list, dtype=np.float64)
+        t_rel = t - t[0]
+        dur_s = max(1.0, float(t_rel[-1] - t_rel[0]) / 1000.0)
+        self._plot_paused = True
+        self.pause_plot_btn.setText("恢复刷新显示")
+        self.auto_follow_check.setChecked(False)
+        self.six_plot.auto_follow = False
+        self.six_plot._origin_t_ms = None
+        self.six_plot.update_data(t_rel, arr[:, :6].T, auto_follow=False)
+        self.six_plot._plot_items[0].getViewBox().setXRange(0.0, dur_s, padding=0.0)
+        self.plot_info_label.setText(
+            f"正在显示文件 {Path(path).name} 的波形（横轴 0 ~ {dur_s:.2f} s）；点击“恢复刷新显示”切回串口实时波形"
+        )
 
     def _on_recognize_file(self) -> None:
         path = self._selected_csv
@@ -514,24 +530,28 @@ class MainWindow(QMainWindow):
             self.offline_result_label.setText("请先点击“选择 CSV 文件”选择一个已保存的数据文件。")
             self._append_log("离线识别提示：未选择 CSV 文件")
             return
+        if self.controller.is_acquiring:
+            self.controller.stop_acquisition()
+            self._append_log("已暂停串口实时识别以便查看文件识别结果；如需恢复可重新勾选“串口实时识别”")
         self.controller.recognize_file(path)
 
     def _on_offline_result(self, pred: object, message: str) -> None:
         self.offline_result_label.setText(message)
         if pred is not None and isinstance(pred, Prediction):
             self._append_log(message)
+            self._on_prediction(pred, source_text="真实模型（文件）")
         else:
             self._append_log(f"离线识别未产出结果：{message}")
 
-    def _on_prediction(self, pred: Prediction) -> None:
+    def _on_prediction(self, pred: Prediction, source_text: str | None = None) -> None:
         is_rejected = pred.label == REJECTED_LABEL
         if is_rejected:
             self.big_result_label.setText(f"未识别/拒识（最高置信度 {pred.confidence:.1%}）")
-            self.big_result_label.setStyleSheet("font-size: 26px; font-weight: bold; color: #8d6e63; padding: 8px;")
+            self.big_result_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #8d6e63; padding: 6px;")
         else:
             suffix = "（占位分类·非模型识别）" if pred.source == "mock" else ""
             self.big_result_label.setText(f"{pred.display_name} ({pred.label}){suffix}")
-            self.big_result_label.setStyleSheet("font-size: 28px; font-weight: bold; color: #1d3557; padding: 8px;")
+            self.big_result_label.setStyleSheet("font-size: 24px; font-weight: bold; color: #1d3557; padding: 6px;")
         self.conf_bar.setValue(max(0, min(100, int(round(pred.confidence * 100)))))
 
         for row, lbl in enumerate(self.classes.labels):
@@ -541,8 +561,8 @@ class MainWindow(QMainWindow):
         t_str = datetime.fromtimestamp(pred.timestamp_ms / 1000.0).strftime("%H:%M:%S")
         row_idx = 0
         self.history_table.insertRow(row_idx)
-        source_text = {"mock": "占位分类（非模型）", "pc": "真实模型（电脑端）", "stm32": "STM32 端"}.get(pred.source, pred.source)
-        values = (t_str, f"{pred.display_name} / {pred.label}", f"{pred.confidence:.1%}", source_text)
+        src_label = source_text or {"mock": "占位分类（非模型）", "pc": "真实模型（电脑端）", "stm32": "STM32 端"}.get(pred.source, pred.source)
+        values = (t_str, f"{pred.display_name} / {pred.label}", f"{pred.confidence:.1%}", src_label)
         for col, val in enumerate(values):
             self.history_table.setItem(row_idx, col, QTableWidgetItem(val))
         while self.history_table.rowCount() > 200:
@@ -556,45 +576,41 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
         if not connected:
             self._flush_raw_tail()
-        self.conn_status_label.setText(("已连接：" if connected else "状态：") + desc)
+            self.link_stats_label.setText("实时数据：未连接串口")
+        self.conn_status_label.setText(("已连接：" + desc) if connected else ("未连接" if desc == "未连接" else f"未连接（{desc}）"))
         self._sync_button_states()
-        self._update_mode_badge()
+        self._on_acquisition_changed(self.controller.is_acquiring)
 
-    def _on_acquisition_changed(self, _acquiring: bool) -> None:
-        self._sync_button_states()
-        self._update_mode_badge()
+    def _on_realtime_toggled(self, checked: bool) -> None:
+        if checked:
+            if not self.controller.is_connected:
+                self.realtime_check.blockSignals(True)
+                self.realtime_check.setChecked(False)
+                self.realtime_check.blockSignals(False)
+                self._append_log("请先点击“打开连接”连接真实串口，连接后实时识别会自动开启")
+                return
+            self.controller.start_acquisition()
+        else:
+            self.controller.stop_acquisition()
 
-    def _on_recording_changed(self, recording: bool, path: str) -> None:
-        self.record_path_label.setText(path if path else "尚未开始记录")
-        self._sync_button_states()
+    def _on_acquisition_changed(self, acquiring: bool) -> None:
+        if self.realtime_check.isChecked() != acquiring:
+            self.realtime_check.blockSignals(True)
+            self.realtime_check.setChecked(acquiring)
+            self.realtime_check.blockSignals(False)
+        self._update_mode_badge()
 
     def _on_parse_stats(self, total: int, errors: int, dropped: int, rate: float) -> None:
-        self.sample_count_label.setText(str(total))
-        self.rate_label.setText(f"{rate:.1f} Hz")
-        self.error_label.setText(f"解析错误 {errors} | 队列丢弃 {dropped}")
+        self.link_stats_label.setText(f"{rate:.1f} Hz ｜ 样本 {total} ｜ 解析错误 {errors} ｜ 队列丢弃 {dropped}")
 
     def _sync_button_states(self) -> None:
         connected = self.controller.is_connected
-        acquiring = self.controller.is_acquiring
-        recording = self.controller.is_recording
         self.open_btn.setEnabled(not connected)
         self.close_conn_btn.setEnabled(connected)
-        self.start_acq_btn.setEnabled(connected and not acquiring)
-        self.stop_acq_btn.setEnabled(connected and acquiring)
-        passive_real = connected and not bool(
-            self.controller.app_config.get("protocol", {}).get("real_serial_auto_send_commands", False)
-        )
-        self.calibrate_btn.setEnabled(connected and not passive_real)
-        if passive_real:
-            self.calibrate_btn.setToolTip("真实固件为被动接收模式且校准命令未确认，已禁用以避免误发字节")
-        else:
-            self.calibrate_btn.setToolTip("")
         self.port_combo.setEnabled(not connected)
         self.refresh_ports_btn.setEnabled(not connected)
         self.baud_combo.setEnabled(not connected)
         self.encoding_combo.setEnabled(not connected)
-        self.start_rec_btn.setEnabled(not recording)
-        self.stop_rec_btn.setEnabled(recording)
 
     def _update_mode_badge(self) -> None:
         is_sim, text = self.controller.mode_badge()
@@ -607,7 +623,7 @@ class MainWindow(QMainWindow):
         if dt > 0:
             bps = (self._raw_stat_bytes - last_b) / dt
             lps = (self._raw_stat_lines - last_l) / dt
-            self.raw_rate_label.setText(f"字节速率 {bps:.0f} B/s | 行速率 {lps:.0f} 行/s")
+            self.raw_rate_label.setText(f"{bps:.0f} B/s | {lps:.0f} 行/s")
         self._raw_stat_last = (now, self._raw_stat_bytes, self._raw_stat_lines)
         self._check_zero_byte_warning()
 

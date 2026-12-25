@@ -77,7 +77,7 @@ python tools/raw_serial_capture.py --port COM3 --baud 115200 --duration 10 --out
    - 行尾只有 `\n`（无 `\r`）；纯 ASCII，不涉及 UTF-8/GBK 中文编码差异；
    - 默认正则（配置于 `protocol.extra_sample_patterns`）：
      `^\s*Acel:\s+([-+]?\d+(?:\.\d+)?)\s+...（共6组）...\s*$`（见 `host/protocol_parser.py` 中 `MEASURED_ACEL_GYRO_PATTERN`）。
-   - 解析为 `SensorSample` 时 `temp=None`，CSV 记录器自动将 `temp` 列留空（`runtime/recorder.py` 已兼容）。
-3. **实测采样率约 10 Hz（非 100 Hz）**：10 秒 100 行，分段平均间隔 `105.85 ms`（median `106 ms`）。解析器批量行 `t_ms` 回填周期采用 `protocol.nominal_sample_period_ms = 106`（上位机已移除内置模拟串口，仅真实串口链路）。
-4. **上电自发数据与被动只收模式**：固件无需任何命令即连续输出。因此 `protocol.real_serial_auto_send_commands` 默认为 `false`：真实串口下点击“开始采集/停止采集”仅启停本地在线识别引擎与样本分发，**不向 COM3 写入任何命令字节**；校准按钮在真实串口被动模式下禁用。实测 4.5 秒端到端运行解析 45+ 样本、0 错误、0 字节写出。
+   - 解析为 `SensorSample` 时 `temp=None`，不编造温度值。
+3. **实测采样率约 10 Hz（非 100 Hz）**：10 秒 100 行，分段平均间隔 `105.85 ms`（median `106 ms`）。解析器批量行 `t_ms` 回填周期采用 `protocol.nominal_sample_period_ms = 106`（上位机仅真实串口链路）。
+4. **上电自发数据与被动只收模式**：固件无需任何命令即连续输出。因此 `protocol.real_serial_auto_send_commands` 默认为 `false`：真实串口下打开连接自动启停本地在线识别引擎与样本分发，**不向 COM3 写入任何命令字节**。实测 4.5 秒端到端运行解析 45+ 样本、0 错误、0 字节写出。
 5. **对算法与采集的影响**：10 Hz 下 1～1.5 秒的手势约含 10～15 个原始采样点。采集数据时动作宜做得稍慢、完整（建议每个手势约 1～2 秒，手势之间静止 0.5～1 秒），分段器 `min_duration_ms` / `silence_ms` 按 `t_ms` 毫秒工作仍然有效；模型预处理会把分段线性插值重采样到 `seq_len`，若后续开启低通滤波需把 `model_config.json` 的 `sample_rate` 改成实测约 `10`（当前 `lowpass_cutoff_hz` 未启用，不受影响）。

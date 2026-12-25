@@ -14,11 +14,12 @@ REJECTED_DISPLAY = "未识别（低置信度拒识）"
 
 
 class OnlineEngine:
-    """后台在线推理流水线：有界队列 -> Segmenter -> Preprocessor -> BaseClassifier。
+    """后台实时分段推理流水线：有界队列 -> Segmenter -> Preprocessor -> BaseClassifier。
 
-    行为约定（详见 docs/interfaces.md）：
+    行为约定：
+    - Segmenter 能量检测到动作并进入静默收尾后切出分段，立刻送入模型判断一次；
     - 队列满时丢弃新到样本并累加 dropped_samples，保护 UI 不卡顿；
-    - 分段产出后，置信度低于 confidence_threshold 时发出 label="rejected" 的拒识事件（置信度字段保留原值）；
+    - 置信度低于 confidence_threshold 时发出 label="rejected" 的拒识事件（置信度字段保留原值）；
     - 每次发出事件（含拒识事件）后进入 cooldown_ms 冷却，冷却期内的新片段被抑制并计数；
     - label="other" 但置信度达标的输出保留为负样本类别，由界面按非目标手势显示。
     """
@@ -48,15 +49,13 @@ class OnlineEngine:
         else:
             clf_pre = getattr(classifier, "preprocessor", None)
             self.preprocessor = clf_pre if clf_pre is not None else Preprocessor.from_model_config(eff_cfg)
-        # TODO(TUNE/B,D): 用验证集 ROC/拒识曲线标定在线置信度阈值与输出冷却时长 | 输入: B 的真实验证集混淆矩阵/每类置信度分布与目标误触率 | 输出: configs/model_config.json 的 confidence_threshold 与 cooldown_ms | 验收: 在受试者独立测试集上统计误识别率与拒识率并达到小组约定指标（报告真实数值，不预设虚假指标）
         self.confidence_threshold = (
-            float(confidence_threshold) if confidence_threshold is not None else float(model_cfg.get("confidence_threshold", 0.6))
+            float(confidence_threshold) if confidence_threshold is not None else float(eff_cfg.get("confidence_threshold", 0.3))
         )
-        self.cooldown_ms = int(cooldown_ms) if cooldown_ms is not None else int(model_cfg.get("cooldown_ms", 1500))
+        self.cooldown_ms = int(cooldown_ms) if cooldown_ms is not None else int(eff_cfg.get("cooldown_ms", 1500))
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=max(4, int(queue_maxsize)))
         self._on_result = on_result
         self._on_error = on_error
-        self._listeners: list[Callable[[Prediction], None]] = []
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._infer_lock = threading.Lock()
@@ -70,13 +69,13 @@ class OnlineEngine:
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive() and not self._stop_event.is_set()
 
-    def add_listener(self, callback: Callable[[Prediction], None]) -> None:
-        self._listeners.append(callback)
-
     def start(self) -> None:
         if self.is_running:
             return
         self._stop_event.clear()
+        reset_seg = getattr(self.segmenter, "reset", None)
+        if callable(reset_seg):
+            reset_seg()
         while True:
             try:
                 self._queue.get_nowait()
@@ -109,7 +108,7 @@ class OnlineEngine:
             self._last_emit_ms = None
 
     def process_segment(self, segment: Any) -> Prediction | None:
-        """同步处理一个片段（后台线程内部调用，也供确定性单元测试直接调用）。"""
+        """同步处理一个分段（后台线程内部调用，也供确定性单元测试直接调用）。"""
         with self._infer_lock:
             features = self.preprocessor.transform(segment)
             pred = self.classifier.predict(features)
@@ -156,9 +155,8 @@ class OnlineEngine:
                         pass
 
     def _dispatch(self, event: Prediction) -> None:
-        callbacks = ([self._on_result] if self._on_result else []) + list(self._listeners)
-        for cb in callbacks:
+        if self._on_result is not None:
             try:
-                cb(event)
+                self._on_result(event)
             except Exception:
                 pass

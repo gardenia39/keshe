@@ -13,9 +13,9 @@
                   调用公开方法               |  Qt 信号(pyqtSignal)跨线程队列投递
                                             v
 +----------------------+          +-----------------------+          +--------------------+
-| PySerialTransport    |          | AppController         |          | DataRecorder       |
-| (host/serial_        |          | (host/app_controller) |          | (runtime/recorder) |
-|  transport.py)       |          | 组合根/总调度          |          | 原始CSV + 元数据JSON|
+| PySerialTransport    |          | AppController         |          | OnlineEngine       |
+| (host/serial_        |          | (host/app_controller) |          | (runtime/online_)  |
+|  transport.py)       |          | 组合根/总调度          |          | 实时分段识别引擎    |
 +----------+-----------+          +-----------------------+
            | write(仅显式开启命令发送时) |          | SerialWorker(QThread)   |
            v                            +-----------+-----------+
@@ -92,7 +92,7 @@ Qt 的 GUI 对象（`QWidget` 子类、`QProgressBar`、`QTableWidget`、`QPlain
 | A | `firmware/`；协议真实性确认（配合 C 改 `protocol` 配置） | `bsp_adapter.h` 函数签名；与上位机约定的命令字节、数据行格式、状态回复文本 |
 | B | `algorithm/` | `RawSegment`、`Segmenter.push/reset/state`、`Preprocessor.transform/from_model_config`、`build_cnn_model(config)`、`compute_metrics` |
 | C | `host/`（含 `ui/`）真实串口与界面适配 | `BaseTransport`（open/close/write/read/is_open）、`ProtocolParser.feed`、`build_*_command` 返回值 `bytes`、`AppController` 公开方法与信号 |
-| D | `runtime/`、`tests/`、跨模块联调 | `BaseClassifier.predict`、`OnlineEngine`（feed_sample/start/stop/process_segment/回调）、`DataRecorder`、`validate_dataset` |
+| D | `runtime/`、`tests/`、跨模块联调 | `BaseClassifier.predict`、`OnlineEngine`（feed_sample/start/stop/process_segment/回调）、`validate_dataset` |
 | 公共 | `common/types.py`、`common/config.py`、`common/errors.py`、`configs/classes.json` | `SensorSample`、`Prediction`、`ParseResult` 字段名与顺序；类别 label/id/display_name 映射（只能集中在 `classes.json` 改） |
 
 **特别强调**：离线训练数据切片和在线实时推理必须调用同一个 `Segmenter`；离线特征与在线输入必须调用同一个 `Preprocessor`，禁止在训练脚本里另写一套滤波或归一化。

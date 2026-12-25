@@ -3,28 +3,33 @@
   "model_version": "cnn1d_v1_untrained",
   "in_channels": 8,
   "seq_len": 128,
-  "sample_rate": 10,
+  "sample_rate": 38.14,
+  "remove_baseline": true,
   "num_classes": 6,
   "mean": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
   "std": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-  "confidence_threshold": 0.6,
-  "cooldown_ms": 1500,
+  "confidence_threshold": 0.3,
+  "cooldown_ms": 800,
   "weights_path": "models/best_model.pt",
   "dropout": 0.3,
   "segmenter": {
-    "energy_threshold": 500.0,
-    "min_duration_ms": 150,
-    "max_duration_ms": 1500,
-    "silence_ms": 200,
-    "cooldown_ms": 500,
-    "baseline_alpha": 0.05
+    "energy_threshold": 700.0,
+    "min_duration_ms": 300,
+    "min_segment_rms": 500.0,
+    "max_duration_ms": 1800,
+    "silence_ms": 250,
+    "cooldown_ms": 150,
+    "window_ms": 200
   },
   "training": {
     "group_by": "session",
     "val_size": 0.2,
     "test_size": 0.0,
+    "seed": 42,
     "min_segment_samples": 4,
     "fallback_whole_trial": true,
+    "single_gesture_per_trial": true,
+    "train_aug_copies": 4,
     "lr": 0.001
   }
 }

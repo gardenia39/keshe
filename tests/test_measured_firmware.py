@@ -103,7 +103,6 @@ def test_app_controller_real_serial_passive_zero_writes(monkeypatch):
         transport = controller.transport
         assert transport.writes == [], f"被动模式严禁往真实串口写任何字节，实际写了: {transport.writes}"
 
-        assert not controller.send_calibrate()
         assert controller.stop_acquisition()
         assert not controller.is_acquiring
         assert transport.writes == []

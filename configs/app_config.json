@@ -68,7 +68,7 @@
     ],
     "nominal_sample_period_ms": 106,
     "real_serial_auto_send_commands": false,
-    "real_serial_auto_send_note": "真实固件实测上电自动连续发数据，默认只收不发：界面开始/停止采集只控制本地识别引擎不往串口写命令字节，校准命令未确认前对真实串口禁发；模拟器仍正常收发开始/结束命令",
+    "real_serial_auto_send_note": "真实固件实测上电自动连续发数据，默认只收不发：打开连接后自动启动本地实时识别引擎且不往串口写命令字节",
     "temp_input_mode": "already_celsius",
     "temp_note_measured": "实测预烧固件 Acel/Gyro 行无温度字段，解析结果 temp=None（CSV 温度列留空），不编造温度值",
     "temp_unit_note": "温度已是摄氏度浮点数(如26.65)，上位机直接float保存，严禁再次执行 raw/340.0+36.53；仅当确认固件发原始温度整数时才改为 raw_register",
@@ -80,8 +80,7 @@
     "line_ending": "\n",
     "start_command": "开始",
     "stop_command": "结束",
-    "calibrate_command": "校准",
-    "command_status_note": "课件示例功能举例(未确认)；被动接收默认打开串口不自动发任何命令，仅用户点击按钮时发送",
+    "command_status_note": "课件示例开始/结束命令(仅当 real_serial_auto_send_commands=true 时由控制器发送)；被动接收默认打开串口不自动发任何命令",
     "max_line_bytes": 512,
     "error_history_limit": 100,
     "sample_regex": "^\\s*加速度[:：]\\s*([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+陀螺仪\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+温度\\s+([-+]?\\d+(?:\\.\\d+)?)\\s*$"
@@ -96,7 +95,7 @@
   },
   "online": {
     "queue_maxsize": 256,
-    "confidence_threshold": 0.6,
-    "cooldown_ms": 1500
+    "confidence_threshold": 0.3,
+    "cooldown_ms": 800
   }
 }

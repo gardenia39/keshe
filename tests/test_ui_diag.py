@@ -210,6 +210,48 @@ def test_plot_zoom_on_any_row_no_negative_axis_no_clipping_or_jump(monkeypatch):
         app.processEvents()
 
 
+def test_csv_file_driven_waveform_and_result_card(monkeypatch, tmp_path):
+    import csv
+    import numpy as np
+    from common.types import Prediction
+
+    app, win = _make_window(monkeypatch)
+    try:
+        csv_path = tmp_path / "sample_left.csv"
+        with csv_path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["timestamp_ms", "ax", "ay", "az", "gx", "gy", "gz", "temp"])
+            for i in range(60):
+                w.writerow([1000 + i * 27, 100 * i, -50 * i, 17000 + i, 2, -3, 5, 23.5])
+
+        win._selected_csv = str(csv_path)
+        win._show_csv_waveform(str(csv_path))
+        assert win._plot_paused is True  # 查看文件波形时不被实时串口刷新覆盖
+        curve = win.six_plot._curves[0]
+        assert len(curve.xData) == 60
+        assert abs(float(curve.xData[0])) < 1e-6
+        xr = win.six_plot._plot_items[0].getViewBox().viewRange()[0]
+        assert xr[0] == 0.0 and xr[1] >= 1.0
+
+        pred = Prediction(
+            label="left_swipe",
+            display_name="向左挥",
+            confidence=0.82,
+            probs={"left_swipe": 0.82, "right_swipe": 0.18, "up_swipe": 0.0, "down_swipe": 0.0, "circle_cw": 0.0, "other": 0.0},
+            source="pc",
+            timestamp_ms=1700000000000,
+        )
+        win._on_offline_result(pred, "离线文件识别完成：向左挥（82.0%）")
+        assert "向左挥" in win.big_result_label.text()
+        assert win.conf_bar.value() == 82
+        assert win.prob_table.item(0, 2).text() == "82.0%"
+        assert win.history_table.rowCount() == 1
+        assert win.history_table.item(0, 3).text() == "真实模型（文件）"
+    finally:
+        win.close()
+        app.processEvents()
+
+
 def test_zero_byte_5s_yellow_warning_offscreen(monkeypatch):
     app, win = _make_window(monkeypatch)
     try:

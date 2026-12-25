@@ -74,7 +74,6 @@ read(size: int) -> bytes           # 超时无数据返回 b""（非阻塞永久
 ```python
 build_start_command(encoding: str = "utf-8", line_ending: str = "\n", command: str | None = None) -> bytes
 build_stop_command(encoding: str = "utf-8", line_ending: str = "\n", command: str | None = None) -> bytes
-build_calibrate_command(encoding: str = "utf-8", line_ending: str = "\n", command: str | None = None) -> bytes
 ```
 
 解析器 `ProtocolParser`：
@@ -127,12 +126,9 @@ class Preprocessor:                     # algorithm/preprocessing.py
 
 其他算法接口：
 
-- `features.extract_statistical_features(x: np.ndarray) -> np.ndarray`：输入 `(N, C)` 二维（N 时间步，C 通道）或一维数组，按列求 `mean, std, max, min, ptp, rms` 拼接为一维向量。
-- `features.train_baseline_sklearn(X, y, model_type: str = "rf", **kwargs)`：延迟导入 sklearn，支持 `"rf"`（随机森林）、`"et"`（ExtraTrees）、`"logreg"`（逻辑回归）、`"svm"`（缺依赖抛 `ModelNotReadyError`）。
 - `models.build_cnn_model(config: dict | None = None)`：延迟导入 torch，返回 4 块 `Conv1d(k=5,padding=2)+BN+ReLU+MaxPool(2)`（通道 `16->32->64->64`）+ `AdaptiveAvgPool1d(1)` + `Flatten` + `Dropout` + `Linear(64,num_classes)` 的 `nn.Module`；输入 `(B, in_channels, seq_len)`。
 - `dataset.load_csv_segment(csv_path) -> tuple[np.ndarray, list[int]]`：返回 `(N,6)` 与 `t_ms` 列表。
 - `dataset.GestureDataset(X, y=None, transform=None)`：包装 torch Dataset（未装 torch 实例化抛 `ModelNotReadyError`）。
-- `dataset.group_split(subjects_or_sessions, labels=None, test_size=0.2, seed=42)`：按组随机划分训练/测试索引，同一组绝不跨两边。
 - `dataset.stratified_group_split(groups, labels, val_size=0.2, test_size=0.0, seed=42) -> (train_idx, val_idx, test_idx, warnings)`：按组主导标签分层划分，同一组绝不跨集。
 - `dataset.prepare_training_data(data_dir, cfg, batch_size=32, classes=None, allow_synthetic=False) -> TrainingBundle`：
   - 读取 `data_dir` 下 CSV 与同名 `.json`（标签取 `gesture_label`，缺失时按已知标签从 recorder 文件名匹配；非法/缺失标签跳过并记入 `stats["skipped_examples"]`）；
@@ -198,11 +194,9 @@ class OnlineEngine:
 3. **冷却规则**：每发出一个事件（含拒识事件）更新内部 `_last_emit_ms`；距离上次发出小于 `cooldown_ms` 的分段不再输出，`suppressed_segments += 1` 并返回 `None`。
 4. 回调 `on_result` 在 `OnlineEngine` 后台线程中被调用；在 Qt 应用中由控制器以 `self.prediction_ready.emit` 作为回调，通过 Qt 队列信号切回主线程。
 
-## 6. 记录、质检、外部交互（`runtime/`）
+## 6. 数据集质检（`runtime/`）
 
-- `DataRecorder(base_dir=None, flush_every=20)`：`start(meta: dict) -> Path`（返回 CSV 路径）、`write_sample(sample)`（别名 `record`）、`stop() -> Path | None`、`is_recording`、`current_csv_path`、`sample_count`。CSV 列固定 `timestamp_ms,ax,ay,az,gx,gy,gz,temp`；同名 `.json` 元数据含 `gesture_label`、`subject_id`、`batch_id`、`filtered: false`、`sample_count` 等。
 - `validate_dataset(data_dir, min_samples=100, imbalance_ratio=3.0) -> dict` 与命令行 `python -m runtime.dataset_validator --data-dir ...`：只读检查缺列、NaN/Inf/非数值、样本数过少、标签是否在 `classes.json` 合法、元数据完整性与类别文件数比例。
-- `InteractionController(mapping=None, enabled=False, cooldown_ms=2000, require_confirmation=True, on_notify=None)`：`handle_prediction(pred: Prediction, confirmed: bool = False) -> str`。默认关闭，即使启用也只写提示/日志，未接入任何真实键盘控制。
 
 ## 7. 组合根 `AppController` 方法与信号（`host/app_controller.py`）
 
@@ -212,9 +206,6 @@ open_connection(port: str | None = None,
 close_connection() -> None
 start_acquisition() -> bool
 stop_acquisition() -> bool
-send_calibrate() -> bool
-start_recording(meta: dict) -> str        # 返回 CSV 路径字符串；重复开始抛 RuntimeError
-stop_recording() -> str                   # 返回保存路径字符串
 recognize_file(path: str) -> Prediction | None  # Mock 时拒绝伪造并返回 None；真实模型下按 Segmenter 分段预测并聚合各段概率投票，无分段时整段兜底
 load_real_model(weights_path=None, model_config=None) -> bool  # model_config 缺省读 ACTIVE_MODEL_CONFIG_FILE(configs/model_config.json)；成功经 set_classifier 重置在线引擎
 auto_load_real_model() -> bool                 # ACTIVE_MODEL_CONFIG_FILE 存在才尝试加载，不存在则保持 Mock 并写 last_model_message
@@ -225,16 +216,13 @@ estimate_sample_rate() -> float
 shutdown() -> None
 ```
 
-只读属性：`is_connected`、`is_acquiring`、`is_recording`、`total_samples`、`parse_errors`、`is_mock_classifier`、`total_bytes_received`、`connected_elapsed_s`、`mode_badge() -> tuple[bool, str]`（首元素为 `is_warning`，仅真实串口+真实模型同时就绪时为 `False`）。
+只读属性：`is_connected`、`is_acquiring`、`total_samples`、`parse_errors`、`is_mock_classifier`、`total_bytes_received`、`connected_elapsed_s`、`mode_badge() -> tuple[bool, str]`（首元素为 `is_warning`，仅真实串口+真实模型同时就绪时为 `False`）。
 
 Qt 信号（界面通过这些信号拿数据，不直接读串口或加载权重）：
-
-- `samples_batch_received(object)`：`list[SensorSample]`
 - `prediction_ready(object)`：`Prediction`（含 `label="rejected"` 的拒识事件）
 - `status_message(str)`
 - `connection_changed(bool, str)`：是否连接、描述文本
 - `acquisition_changed(bool)`
-- `recording_changed(bool, str)`：是否记录中、当前/最近 CSV 路径
 - `parse_stats_changed(int, int, int, float)`：累计样本数、累计解析错误数、引擎队列丢弃数、估算采样频率 Hz
 - `offline_result(object, str)`：`Prediction` 或 `None`、说明文本
 - `raw_bytes_received(bytes)`：未过解析器的原始接收字节（供原始监视区）

@@ -90,9 +90,14 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         # 1. 界面已移除“内置模拟器 / 传输模式”选择，只保留真实串口
         assert not hasattr(window, "mode_combo")
         assert window.port_combo.currentText() == "COM3"
-        assert "MockClassifier" in window.mode_badge.text() or "未连接" in window.mode_badge.text()
+        # 硬件控制与数据集采集两个功能区已按需求从界面移除
+        for removed_attr in (
+            "start_acq_btn", "stop_acq_btn", "calibrate_btn", "window_spin",
+            "start_rec_btn", "stop_rec_btn", "gesture_combo", "subject_edit", "record_path_label",
+        ):
+            assert not hasattr(window, removed_attr)
 
-        # 2. 打开真实串口 -> 后台线程读字节 -> 解析 -> 曲线更新
+        # 2. 打开真实串口 -> 后台线程读字节 -> 解析 -> 曲线与串口卡片数据状态更新（被动模式不写串口）
         window.open_btn.click()
         assert controller.is_connected
         _pump_events(2000, until=lambda: controller.total_samples >= 30)
@@ -100,17 +105,20 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         assert controller.parse_errors == 0
         t_arr, values = controller.get_plot_snapshot()
         assert values.shape[0] == 6 and values.shape[1] >= 20 and len(t_arr) == values.shape[1]
-        assert window.sample_count_label.text() == str(controller.total_samples)
-
-        # 3. 被动模式点击开始/停止只控制本地引擎，默认不向串口发送字节
-        window.start_acq_btn.click()
-        assert controller.is_acquiring
-        _pump_events(100)
-        window.stop_acq_btn.click()
-        assert not controller.is_acquiring
+        assert str(controller.total_samples) in window.link_stats_label.text()
         assert _FakeRealTransport.last_instance.writes == []
 
-        # 4. 暂停显示与清空曲线按钮响应正常
+        # 2b. 已移除硬件控制按钮：打开串口连接后自动启动本地实时识别，且可用结果面板里的勾选框启停
+        assert controller.is_acquiring
+        assert window.realtime_check.isChecked()
+        window.realtime_check.setChecked(False)
+        assert not controller.is_acquiring
+        assert not window.realtime_check.isChecked()
+        window.realtime_check.setChecked(True)
+        assert controller.is_acquiring
+        assert _FakeRealTransport.last_instance.writes == []
+
+        # 3. 暂停显示与清空曲线按钮响应正常
         window.pause_plot_btn.click()
         assert window.pause_plot_btn.text() == "恢复刷新显示"
         window.pause_plot_btn.click()
@@ -118,7 +126,7 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         window.clear_plot_btn.click()
         assert len(controller.get_plot_snapshot()[0]) == 0
 
-        # 5. 未加载真实权重时离线识别明确拒绝伪造
+        # 4. 未选择 CSV 时点击识别给出明确提示
         window.recognize_file_btn.click()
         assert "请先" in window.offline_result_label.text()
     finally:

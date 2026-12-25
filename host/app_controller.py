@@ -10,30 +10,22 @@ from PyQt5.QtCore import QObject, pyqtSignal
 
 from common.config import CONFIG_DIR, load_app_config, load_classes, load_json
 from common.types import Prediction, SensorSample
-from host.protocol_parser import (
-    ProtocolParser,
-    build_calibrate_command,
-    build_start_command,
-    build_stop_command,
-)
+from host.protocol_parser import ProtocolParser, build_start_command, build_stop_command
 from host.serial_transport import BaseTransport, PySerialTransport
 from host.serial_worker import SerialWorker
 from runtime.classifier import BaseClassifier, MockClassifier, TorchCNNClassifier
 from runtime.online_engine import REJECTED_LABEL, OnlineEngine
-from runtime.recorder import DataRecorder
 
 ACTIVE_MODEL_CONFIG_FILE = CONFIG_DIR / "model_config.json"
 
 
 class AppController(QObject):
-    """组合根：连接 传输层 -> SerialWorker -> ProtocolParser -> (Recorder + 曲线缓冲 + OnlineEngine)。"""
+    """组合根：连接 传输层 -> SerialWorker -> ProtocolParser -> (曲线缓冲 + OnlineEngine)。"""
 
-    samples_batch_received = pyqtSignal(object)  # list[SensorSample]
     prediction_ready = pyqtSignal(object)  # Prediction（工作线程通过 Qt 队列信号回到主线程）
     status_message = pyqtSignal(str)
     connection_changed = pyqtSignal(bool, str)
     acquisition_changed = pyqtSignal(bool)
-    recording_changed = pyqtSignal(bool, str)
     parse_stats_changed = pyqtSignal(int, int, int, float)  # 样本总数, 解析错误数, 队列丢弃数, 估算Hz
     offline_result = pyqtSignal(object, str)  # Prediction|None, 提示文本
     raw_bytes_received = pyqtSignal(bytes)  # 未解析前的原始串口字节（供原始监视区使用）
@@ -52,7 +44,6 @@ class AppController(QObject):
         self.worker: SerialWorker | None = None
         self.parser: ProtocolParser | None = None
         self.online_engine: OnlineEngine | None = None
-        self.recorder: DataRecorder | None = None
 
         self.encoding = self.app_config["protocol"].get("encoding", "utf-8")
         self._connected = False
@@ -69,7 +60,6 @@ class AppController(QObject):
         self._last_t_ms: int | None = None
         self.last_offline_message = ""
         self.last_model_message = "未加载真实模型：当前为占位分类器（输出仅用于界面联调，非模型识别结果）"
-        self._last_record_csv = ""
 
     @property
     def is_connected(self) -> bool:
@@ -78,10 +68,6 @@ class AppController(QObject):
     @property
     def is_acquiring(self) -> bool:
         return self._acquiring
-
-    @property
-    def is_recording(self) -> bool:
-        return bool(self.recorder and self.recorder.is_recording)
 
     @property
     def total_samples(self) -> int:
@@ -184,6 +170,8 @@ class AppController(QObject):
         self.connection_changed.emit(True, desc)
         self.status_message.emit(f"已连接：{desc}")
         self.parse_stats_changed.emit(0, 0, 0, 0.0)
+        # 界面已移除“开始采集”按钮，连接真实串口后自动启动本地实时识别（被动模式仍 0 字节写出）
+        self.start_acquisition()
         return True
 
     def close_connection(self) -> None:
@@ -213,6 +201,8 @@ class AppController(QObject):
         if not self._connected or self.transport is None or not self.transport.is_open:
             self.status_message.emit("请先点击“打开连接”打开真实串口")
             return False
+        if self._acquiring and self.online_engine is not None and self.online_engine.is_running:
+            return True
         self._ensure_engine()
         assert self.online_engine is not None
         self.online_engine.reset_cooldown()
@@ -228,10 +218,9 @@ class AppController(QObject):
                 return False
         self._acquiring = True
         self.acquisition_changed.emit(True)
-        if send_cmd:
-            self.status_message.emit("已开始采集")
-        else:
-            self.status_message.emit("已开始本地采集与识别（真实固件被动接收模式：上电自发数据，未向串口发送命令字节）")
+        mode_desc = f"实时分段自动识别（动作结束即判断一次，阈值 {self.online_engine.confidence_threshold:.2f}）"
+        suffix = "；真实固件被动接收模式，未向串口发送命令字节" if not send_cmd else ""
+        self.status_message.emit(f"已开始采集：{mode_desc}{suffix}")
         return True
 
     def stop_acquisition(self) -> bool:
@@ -253,41 +242,6 @@ class AppController(QObject):
             else:
                 self.status_message.emit("已停止本地采集与识别（被动模式未发送停止字节，目标板若自发输出将继续仅更新曲线）")
         return True
-
-    def send_calibrate(self) -> bool:
-        if not self._connected or self.transport is None or not self.transport.is_open:
-            self.status_message.emit("未连接，无法发送零偏校准命令")
-            return False
-        if not self._auto_send_commands():
-            self.status_message.emit("已拦截校准发送：当前为被动接收模式（real_serial_auto_send_commands=false），未向串口发送任何字节")
-            return False
-        try:
-            line_ending = self.app_config["protocol"].get("line_ending", "\n")
-            self.transport.write(build_calibrate_command(encoding=self.command_encoding(), line_ending=line_ending))
-            self.status_message.emit("已发送零偏校准命令（请观察设备状态回复）")
-            return True
-        except Exception as exc:
-            self.status_message.emit(f"发送校准命令失败: {exc}")
-            return False
-
-    def start_recording(self, meta: dict[str, Any]) -> str:
-        if self.recorder is None:
-            self.recorder = DataRecorder()
-        path = self.recorder.start(meta)
-        self._last_record_csv = str(path)
-        self.recording_changed.emit(True, str(path))
-        self.status_message.emit(f"开始记录原始数据 -> {path}")
-        return str(path)
-
-    def stop_recording(self) -> str:
-        path = ""
-        if self.recorder is not None:
-            saved = self.recorder.stop()
-            path = str(saved or self._last_record_csv)
-        self.recording_changed.emit(False, path)
-        if path:
-            self.status_message.emit(f"已停止记录并保存: {path}")
-        return path
 
     def recognize_file(self, path: str) -> Prediction | None:
         csv_path = Path(path)
@@ -411,11 +365,7 @@ class AppController(QObject):
         if self._shutdown_done:
             return
         self._shutdown_done = True
-        # 退出顺序：停止记录 → 停止采集/引擎 → 停止并等待读取线程 → 关闭串口
-        try:
-            self.stop_recording()
-        except Exception:
-            pass
+        # 退出顺序：停止采集/引擎 → 停止并等待读取线程 → 关闭串口
         try:
             self.stop_acquisition()
         except Exception:
@@ -429,7 +379,7 @@ class AppController(QObject):
         if self.online_engine is None:
             self.online_engine = OnlineEngine(
                 classifier=self.classifier,
-                confidence_threshold=float(online_cfg.get("confidence_threshold", 0.6)),
+                confidence_threshold=float(online_cfg.get("confidence_threshold", 0.3)),
                 cooldown_ms=int(online_cfg.get("cooldown_ms", 1500)),
                 queue_maxsize=int(online_cfg.get("queue_maxsize", 256)),
                 on_result=self.prediction_ready.emit,
@@ -466,10 +416,6 @@ class AppController(QObject):
             if self._acquiring and self.online_engine is not None:
                 for s in samples:
                     self.online_engine.feed_sample(s)
-            if self.recorder is not None and self.recorder.is_recording:
-                for s in samples:
-                    self.recorder.write_sample(s)
-            self.samples_batch_received.emit(list(samples))
 
         self.parse_stats_changed.emit(
             self._total_samples,

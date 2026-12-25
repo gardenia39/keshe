@@ -105,7 +105,7 @@ python tools/raw_serial_capture.py --port COM3 --baud 115200 --duration 10 --out
 
 1. **数据行正则与状态行规则**：`configs/app_config.json` 中 `protocol.sample_regex`（及 `host/protocol_parser.py` 的 `DEFAULT_SAMPLE_PATTERN`、`DEFAULT_STATUS_PREFIXES`）。先用串口助手抓取至少 1000 行真实原始日志（含 HEX）核对。
 2. **波特率与串口参数**：`configs/app_config.json` 的 `serial.baudrate`（115200 与 921600 二选一或按老师要求），以及主界面“波特率”下拉框当前值；真实串口 8N1 参数在 `host/serial_transport.py`。
-3. **中文命令文本、行尾符与编码**：`configs/app_config.json` 的 `protocol` 段（`start_command`/`stop_command`/`calibrate_command`/`line_ending`/`encoding`），统一发送封装在 `host/protocol_parser.py` 的 `build_start_command()` / `build_stop_command()` / `build_calibrate_command()`；主界面也可临时切换 UTF-8 / GBK。固件侧对应 `firmware/app/comm_protocol.h/.c`。
+3. **中文命令文本、行尾符与编码**：`configs/app_config.json` 的 `protocol` 段（`start_command`/`stop_command`/`line_ending`/`encoding`），统一发送封装在 `host/protocol_parser.py` 的 `build_start_command()` / `build_stop_command()`（仅在 `real_serial_auto_send_commands=true` 时使用）；主界面也可临时切换 UTF-8 / GBK。固件侧对应 `firmware/app/comm_protocol.h/.c`。
 4. **固件硬件适配与引脚/协议真实性**：在 Keil 工程中实现 `firmware/app/bsp_adapter.h` 声明的函数（见 `firmware/README.md`），核对 PB10/PB11 还是 PB6/PB7、I²C 地址、量程灵敏度（`mpu6050_app.c`）。若老师给定固定二进制协议或帧头+CRC，不得擅改，应同步修改 `comm_protocol.c` 与上位机解析器。
 5. **切换真实识别模型（已支持自动加载，无需手改代码）**：运行 `python -m algorithm.train` 训练完成后会自动生成 `models/cnn1d_<时间戳>.pt` 和 `configs/model_config.json`（内含训练集统计的 `mean/std`、类别顺序和分段参数）。主界面启动时会自动尝试加载该配置切换为 `TorchCNNClassifier`；训练中途想立即使用新模型，点击识别区的 **“加载/刷新真实模型”** 按钮即可热加载，无需重启界面。未加载真实权重时，离线文件识别会明确提示“模型文件未就绪”，不会输出假结果。
 

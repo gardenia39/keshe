@@ -3,7 +3,6 @@ import random
 from host.protocol_parser import (
     DEFAULT_SAMPLE_PATTERN,
     ProtocolParser,
-    build_calibrate_command,
     build_start_command,
     build_stop_command,
 )
@@ -110,5 +109,4 @@ def test_max_line_length_protection_and_recovery():
 def test_commands_centralized():
     assert build_start_command(encoding="utf-8") == "开始\n".encode("utf-8")
     assert build_stop_command(encoding="gbk", line_ending="\r\n") == "结束\r\n".encode("gbk")
-    assert build_calibrate_command() == "校准\n".encode("utf-8")
     assert "陀螺仪" in DEFAULT_SAMPLE_PATTERN

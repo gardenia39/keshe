@@ -186,6 +186,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, default=32, help="批大小")
     parser.add_argument("--seed", type=int, default=42, help="随机种子")
     parser.add_argument(
+        "--train-aug-copies",
+        type=int,
+        default=None,
+        help="每个训练集真实分段额外生成的训练集扩增副本数（只作用于训练集，验证/测试集保持纯真实数据；默认读配置 training.train_aug_copies）",
+    )
+    parser.add_argument(
         "--allow-synthetic",
         action="store_true",
         help="允许把 sidecar 标记为 simulator 的合成数据混入训练（默认禁止，仅离线算法调试使用）",
@@ -202,6 +208,10 @@ def run_training(args: argparse.Namespace) -> int:
     torch = torch_bundle[0]
 
     cfg = dict(load_model_config(args.model_config or args.config))
+    if args.train_aug_copies is not None:
+        train_cfg = dict(cfg.get("training") or {})
+        train_cfg["train_aug_copies"] = max(0, int(args.train_aug_copies))
+        cfg["training"] = train_cfg
     data_dir = Path(args.data_dir)
     output_dir = Path(args.output_dir)
     config_out = Path(args.model_config_out)
@@ -233,6 +243,12 @@ def run_training(args: argparse.Namespace) -> int:
         f"{st['group_split_summary']['train']}/{st['group_split_summary']['val']}/{st['group_split_summary']['test']}），"
         f"分段样本数 train/val/test={st['segments_train']}/{st['segments_val']}/{st['segments_test']}"
     )
+    if st.get("train_aug_copies", 0) > 0:
+        print(
+            f"[train] 训练集扩增（仅训练集，验证/测试集 100% 真实）：真实训练分段 {st['train_segments_real']}，"
+            f"扩增样本 {st['train_segments_augmented']}（每段 +{st['train_aug_copies']} 副本），"
+            f"扩增后训练样本合计 {st['segments_train']}"
+        )
     print(f"[train] 训练集类别分布: {st['train_class_counts']} | 验证集: {st['val_class_counts']}")
     for w in st["warnings"]:
         print(f"[train][warn] {w}")
@@ -285,6 +301,9 @@ def run_training(args: argparse.Namespace) -> int:
                 "batch_size": int(args.batch_size),
                 "group_by": st["group_by"],
                 "train_segments": st["segments_train"],
+                "train_segments_real": st.get("train_segments_real", st["segments_train"]),
+                "train_segments_augmented": st.get("train_segments_augmented", 0),
+                "train_aug_copies": st.get("train_aug_copies", 0),
                 "val_segments": st["segments_val"],
                 "allow_synthetic": bool(args.allow_synthetic),
                 "val_accuracy": metrics["accuracy"],

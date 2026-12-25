@@ -218,6 +218,100 @@ def clf_pre_input_segments(data_dir: Path):
     return segs
 
 
+def test_segmenter_flush_and_single_gesture_per_trial_drops_noise_tail():
+    from algorithm.dataset import make_sensor_samples, segment_file_samples
+    from algorithm.segmenter import Segmenter
+
+    # 未回到静默就结束录制：flush 必须闭合 ACTIVE 段
+    seg = Segmenter({"energy_threshold": 800.0, "min_duration_ms": 100, "max_duration_ms": 5000, "silence_ms": 200})
+    samples = []
+    for i in range(10):
+        v = 0.0 if i < 2 else (3500.0 if i % 2 == 0 else -3500.0)
+        samples.append(type("S", (), {"t_ms": i * 27, "as_six_vector": lambda self, v=v: [v, 0, 16000, 0, 0, 0]})())
+    for s in samples:
+        assert seg.push(s) is None
+    tail = seg.flush()
+    assert tail is not None and tail.reason == "end_of_stream" and len(tail) == 8
+    assert seg.state == seg.IDLE
+
+    # 主段后多出一个短尾段时，single_gesture_per_trial=True 只保留时长最长的主段
+    from common.types import SensorSample
+
+    seq: list[SensorSample] = []
+    t = 0
+
+    def push_vec(vec):
+        nonlocal t
+        seq.append(SensorSample(t_ms=t, acc=(vec[0], vec[1], vec[2]), gyro=(vec[3], vec[4], vec[5])))
+        t += 27
+
+    for _ in range(8):
+        push_vec([0, 0, 16000, 0, 0, 0])
+    for i in range(30):
+        push_vec([3000.0 * ((i % 4) - 1.5) / 1.5, 0, 16000, 0, 0, 0])
+    for _ in range(25):
+        push_vec([0, 0, 16000, 0, 0, 0])
+    for i in range(14):
+        push_vec([(2500 if i % 2 == 0 else -2500), 0, 16000, 0, 0, 0])
+    for _ in range(15):
+        push_vec([0, 0, 16000, 0, 0, 0])
+
+    base_seg = {"energy_threshold": 850.0, "min_duration_ms": 150, "max_duration_ms": 4500, "silence_ms": 200, "cooldown_ms": 500}
+    all_segs, mode1 = segment_file_samples(seq, base_seg, {"min_segment_samples": 4, "single_gesture_per_trial": False})
+    main_segs, mode2 = segment_file_samples(seq, base_seg, {"min_segment_samples": 4, "single_gesture_per_trial": True})
+    assert mode1 == "segmenter" and mode2 == "segmenter"
+    assert len(all_segs) == 2 and len(main_segs) == 1
+    assert (main_segs[0].end_t_ms - main_segs[0].start_t_ms) >= 500
+
+
+def test_remove_baseline_invariant_to_gravity_offset(tmp_path):
+    from algorithm.preprocessing import Preprocessor
+
+    pre = Preprocessor(in_channels=8, seq_len=128, remove_baseline=True)
+    rng = np.random.RandomState(7)
+    arr = rng.normal(0, 500, size=(40, 6))
+    arr[:, 2] += 17600.0
+    shifted = arr + np.array([18000.0, -12000.0, -30000.0, 400.0, -250.0, 300.0])
+    y1 = pre.transform(arr)
+    y2 = pre.transform(shifted)
+    assert np.allclose(y1[:6].mean(axis=1), 0.0, atol=20.0)  # 信号 std≈500，插值后端点权重残差 < 4%
+    assert np.allclose(y1, y2, atol=1e-4), "去基线后整体重力/偏置平移不应改变模型输入"
+
+    # 数据准备与训练导出的配置都必须带上 remove_baseline=True
+    data_dir = _make_real_like_dataset(tmp_path, per_class=3)
+    cfg = _test_model_cfg()
+    cfg["remove_baseline"] = True
+    b = prepare_training_data(data_dir, cfg, batch_size=8)
+    xb, _ = next(iter(b.train_loader))
+    assert np.allclose(xb.numpy()[:, :6].mean(axis=2), 0.0, atol=0.05)
+
+
+def test_train_only_augmentation_never_touches_val_or_test(tmp_path):
+    import torch
+
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    cfg0 = _test_model_cfg()
+    cfg0["training"]["train_aug_copies"] = 0
+    b0 = prepare_training_data(data_dir, cfg0, batch_size=8)
+    val_x0 = torch.cat([xb for xb, _ in b0.val_loader], dim=0)
+
+    cfg1 = _test_model_cfg()
+    cfg1["training"]["train_aug_copies"] = 3
+    b1 = prepare_training_data(data_dir, cfg1, batch_size=8)
+    val_x1 = torch.cat([xb for xb, _ in b1.val_loader], dim=0)
+
+    # 分组划分结果完全一致，增强只在训练集内部发生，验证集张量逐元素一致
+    assert b1.train_groups == b0.train_groups
+    assert b1.val_groups == b0.val_groups
+    assert torch.equal(val_x0, val_x1)
+    assert b1.stats["train_segments_real"] == b0.stats["segments_train"]
+    assert b1.stats["train_segments_augmented"] == 3 * b0.stats["segments_train"]
+    assert b1.stats["segments_train"] == 4 * b0.stats["segments_train"]
+    assert b1.stats["segments_val"] == b0.stats["segments_val"]
+    xb, yb = next(iter(b1.train_loader))
+    assert xb.shape == (8, 8, 32) and torch.isfinite(xb).all()
+
+
 def test_insufficient_single_file_raises_clean_error(tmp_path):
     data_dir = tmp_path / "one"
     data_dir.mkdir()

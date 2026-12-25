@@ -75,41 +75,6 @@ class GestureDataset:
         return self._inner[idx]
 
 
-def group_split(subjects_or_sessions, labels=None, test_size: float = 0.2, seed: int = 42):
-    """按受试者/采集 session 分组划分样本索引，返回 (train_indices, test_indices)。
-
-    禁止把同一次采集切出的相邻窗口随机分到训练集和测试集，否则会因高度相关的窗口泄漏而虚高指标。
-    labels 参数预留给后续按标签分层抽样扩展，当前保持纯分组随机划分。
-    """
-    groups = list(subjects_or_sessions)
-    if not groups:
-        return [], []
-    if not (0.0 <= float(test_size) < 1.0):
-        raise ValueError("test_size 必须在 [0, 1) 区间内")
-
-    group_to_indices: dict[object, list[int]] = {}
-    for idx, group in enumerate(groups):
-        key = group if isinstance(group, (str, int, tuple)) else repr(group)
-        group_to_indices.setdefault(key, []).append(idx)
-
-    unique_keys = list(group_to_indices.keys())
-    rng = random.Random(seed)
-    rng.shuffle(unique_keys)
-
-    # TODO(IMPL/B,D): 补充按标签分层的多受试者/多 session 划分并解析采集元数据 | 输入: 采集 manifest（subject_id、session_id、label、起止时间） | 输出: group_split 的分层逻辑与 dataset 索引构建 | 验收: 训练集与测试集无交集分组且各类标签在条件允许时均有覆盖
-
-    if test_size == 0.0 or len(unique_keys) == 1:
-        train_idx = sorted(i for indices in group_to_indices.values() for i in indices)
-        return train_idx, []
-
-    n_test_groups = min(len(unique_keys) - 1, max(1, int(round(len(unique_keys) * float(test_size)))))
-    test_keys = set(unique_keys[:n_test_groups])
-    test_idx = sorted(i for k in test_keys for i in group_to_indices[k])
-    train_idx = sorted(i for k, indices in group_to_indices.items() if k not in test_keys for i in indices)
-    _ = labels
-    return train_idx, test_idx
-
-
 def stratified_group_split(
     groups: list[Any],
     labels: list[str],
@@ -260,7 +225,15 @@ def segment_file_samples(samples: list[SensorSample], segmenter_cfg: dict, train
             found.append(out)
 
     use_segmenter = training_cfg.get("use_segmenter", True)
+    if use_segmenter:
+        tail = seg.flush()
+        if tail is not None and len(tail) >= min_seg:
+            found.append(tail)
+
     if found:
+        if training_cfg.get("single_gesture_per_trial", False) and len(found) > 1:
+            main_seg = max(found, key=lambda o: (o.end_t_ms - o.start_t_ms, len(o)))
+            return [main_seg], "segmenter"
         return found, "segmenter"
 
     fallback = training_cfg.get("fallback_whole_trial", True)
@@ -323,6 +296,7 @@ def prepare_training_data(
     seg_items: list[Any] = []
     label_items: list[str] = []
     group_keys: list[str] = []
+    item_noise_sigma: list[np.ndarray] = []
     skipped: list[str] = []
     warnings: list[str] = []
     transport_counter: Counter[str] = Counter()
@@ -363,9 +337,12 @@ def prepare_training_data(
         elif mode in ("whole_trial_fallback", "whole_trial_configured"):
             fallback_files += 1
 
+        quiet_n = min(6, len(arr))
+        file_sigma = arr[:quiet_n, :6].std(axis=0) if quiet_n >= 2 else np.full(6, 50.0)
         for seg in segs:
             seg_items.append(seg)
             label_items.append(label)
+            item_noise_sigma.append(file_sigma)
             if group_by == "subject":
                 gk = f"subject:{info['subject']}"
             elif group_by == "batch":
@@ -383,6 +360,31 @@ def prepare_training_data(
         group_keys, label_items, val_size=val_size, test_size=test_size, seed=int(training_cfg.get("seed", 42))
     )
     warnings.extend(split_warnings)
+
+    # 训练集数据扩增：必须在分组划分之后只对 tr_idx 执行，保证增强副本永不落入验证/测试集，杜绝泄漏
+    from .augment import augment_segment
+
+    train_aug_copies = max(0, int(training_cfg.get("train_aug_copies", 0)))
+    tr_real_indices = list(tr_idx)
+    train_real_count = len(tr_real_indices)
+    train_aug_count = 0
+    if train_aug_copies > 0 and tr_idx:
+        aug_rng = np.random.RandomState(int(training_cfg.get("seed", 42)) + 1000)
+        train_noise_sigma = np.median(np.array([item_noise_sigma[i] for i in tr_idx]), axis=0)
+        base_train_indices = list(tr_idx)
+        for i in base_train_indices:
+            src_seg = seg_items[i]
+            src_label = label_items[i]
+            src_group = group_keys[i]
+            for _ in range(train_aug_copies):
+                aug_seg = augment_segment(src_seg, src_label, aug_rng, train_noise_sigma)
+                new_index = len(seg_items)
+                seg_items.append(aug_seg)
+                label_items.append(src_label)
+                group_keys.append(src_group)
+                tr_idx.append(new_index)
+                train_aug_count += 1
+
     if not tr_idx or (val_size > 0 and not va_idx):
         raise ModelNotReadyError(
             f"训练集/验证集样本不足（train={len(tr_idx)}, val={len(va_idx)}）。"
@@ -391,11 +393,19 @@ def prepare_training_data(
 
     sample_rate = float(cfg.get("sample_rate", 10.0))
     lowpass = cfg.get("lowpass_cutoff_hz")
+    remove_baseline = bool(cfg.get("remove_baseline", False))
     in_channels = int(cfg.get("in_channels", 8))
     seq_len = int(cfg.get("seq_len", 128))
 
-    raw_pre = Preprocessor(in_channels=in_channels, seq_len=seq_len, sample_rate=sample_rate, lowpass_cutoff_hz=lowpass)
-    train_unnorm = np.stack([raw_pre.transform(seg_items[i]) for i in tr_idx], axis=0)
+    raw_pre = Preprocessor(
+        in_channels=in_channels,
+        seq_len=seq_len,
+        sample_rate=sample_rate,
+        lowpass_cutoff_hz=lowpass,
+        remove_baseline=remove_baseline,
+    )
+    # mean/std 只用真实训练分段统计（扩增副本只参与梯度训练，不参与归一化基准，验证/测试完全不受影响）
+    train_unnorm = np.stack([raw_pre.transform(seg_items[i]) for i in tr_real_indices], axis=0)
     mean_arr = train_unnorm.mean(axis=(0, 2))
     std_arr = train_unnorm.std(axis=(0, 2))
     std_arr = np.where(std_arr < 1e-6, 1.0, std_arr)
@@ -407,6 +417,7 @@ def prepare_training_data(
         std=std_arr,
         sample_rate=sample_rate,
         lowpass_cutoff_hz=lowpass,
+        remove_baseline=remove_baseline,
     )
 
     def _build_xy(indices: list[int]):
@@ -432,10 +443,11 @@ def prepare_training_data(
     seg_params_public = {
         "energy_threshold": eff_seg.energy_threshold,
         "min_duration_ms": eff_seg.min_duration_ms,
+        "min_segment_rms": eff_seg.min_segment_rms,
         "max_duration_ms": eff_seg.max_duration_ms,
         "silence_ms": eff_seg.silence_ms,
         "cooldown_ms": eff_seg.cooldown_ms,
-        "baseline_alpha": eff_seg.baseline_alpha,
+        "window_ms": eff_seg.window_ms,
     }
 
     group_ids_sorted = sorted(set(group_keys))
@@ -463,6 +475,9 @@ def prepare_training_data(
         "total_unique_groups": len(group_ids_sorted),
         "segments_total": len(seg_items),
         "segments_train": len(tr_idx),
+        "train_segments_real": train_real_count,
+        "train_segments_augmented": train_aug_count,
+        "train_aug_copies": train_aug_copies,
         "segments_val": len(va_idx),
         "segments_test": len(te_idx),
         "class_labels": class_labels,

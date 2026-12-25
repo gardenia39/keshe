@@ -60,3 +60,57 @@ def test_max_duration_cuts_and_no_stuck_active():
     assert len(segments) == 1
     assert segments[0].reason == "max_duration"
     assert segments[0].end_t_ms - segments[0].start_t_ms <= 500
+
+
+def test_static_wrist_tilt_does_not_lock_active_or_emit():
+    seg = Segmenter({"energy_threshold": 700.0, "window_ms": 200, "min_duration_ms": 150, "max_duration_ms": 1800, "silence_ms": 250, "cooldown_ms": 150})
+    segments = []
+    t = 0
+    # 1 秒静止基线（模拟 10Hz 下约 100ms 间隔）
+    for _ in range(10):
+        out = seg.push(_make_sample(t, 16, -7066, -14026, gx=-76))
+        if out:
+            segments.append(out)
+        t += 106
+    # 手腕倾斜约 7°（重力分量改变 +2000 LSB）然后保持该新姿态静止 4 秒
+    for i in range(38):
+        off = (i + 1) / 3.0 * 2000.0 if i < 3 else 2000.0
+        out = seg.push(_make_sample(t, 16 + off, -7066, -14026, gx=-76))
+        if out:
+            segments.append(out)
+        t += 106
+    assert seg.state == Segmenter.IDLE
+    assert segments == []
+
+
+def test_too_short_or_low_rms_tremor_rejected():
+    # 能量触发阈值设为 100 让微振能进入 ACTIVE，但 min_duration_ms=300 与 min_segment_rms=500 必须将其拦截
+    seg = Segmenter({"energy_threshold": 100.0, "window_ms": 200, "min_duration_ms": 300, "min_segment_rms": 500.0, "max_duration_ms": 1800, "silence_ms": 200, "cooldown_ms": 100})
+    segments = []
+    t = 0
+    for _ in range(10):
+        seg.push(_make_sample(t, 0, 0, 16384))
+        t += 50
+    # 短暂小幅微振 0.25 秒（幅值 300 LSB，低于 rms 门槛且不足最短时长）
+    for i in range(5):
+        seg.push(_make_sample(t, 300 if i % 2 == 0 else -300, 0, 16384))
+        t += 50
+    for _ in range(10):
+        out = seg.push(_make_sample(t, 0, 0, 16384))
+        if out:
+            segments.append(out)
+        t += 50
+    assert segments == []
+
+    # 同一段内持续强振荡（幅值 4000 LSB、时长 0.6s）应正常通过两道门槛
+    for i in range(12):
+        out = seg.push(_make_sample(t, 4000 if i % 2 == 0 else -4000, 0, 16384))
+        if out:
+            segments.append(out)
+        t += 50
+    for _ in range(10):
+        out = seg.push(_make_sample(t, 0, 0, 16384))
+        if out:
+            segments.append(out)
+        t += 50
+    assert len(segments) == 1 and segments[0].reason == "silence"
