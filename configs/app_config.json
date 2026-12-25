@@ -66,8 +66,8 @@
     "extra_sample_patterns": [
       "^\\s*Acel:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+Gyro:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s*$"
     ],
-    "nominal_sample_period_ms": 106,
-    "real_serial_auto_send_commands": false,
+    "nominal_sample_period_ms": 26,
+    "real_serial_auto_send_commands": true,
     "real_serial_auto_send_note": "真实固件实测上电自动连续发数据，默认只收不发：界面开始/停止采集只控制本地识别引擎不往串口写命令字节，校准命令未确认前对真实串口禁发；模拟器仍正常收发开始/结束命令",
     "temp_input_mode": "already_celsius",
     "temp_note_measured": "实测预烧固件 Acel/Gyro 行无温度字段，解析结果 temp=None（CSV 温度列留空），不编造温度值",
