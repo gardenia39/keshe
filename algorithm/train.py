@@ -17,7 +17,7 @@ from .dataset import TrainingBundle, prepare_training_data
 from .evaluate import compute_metrics, save_confusion_matrix_plot, save_metrics_json
 from .models import build_cnn_model
 
-INSTALL_HINT = "请先安装训练依赖: ./.venv/Scripts/python.exe -m pip install -r requirements-train.txt"
+INSTALL_HINT = "请先安装训练依赖: ./.venv/Scripts/python.exe -m pip install -r requirements.txt"
 
 
 def _import_torch():
@@ -30,9 +30,9 @@ def _import_torch():
     return torch, F, DataLoader, Subset
 
 
-def _prepare_loaders(data_dir: Path, cfg: dict, batch_size: int, allow_synthetic: bool = False):
-    """兼容原接口：返回 (train_loader, val_loader)。完整产物（mean/std/test_loader/统计）见 prepare_training_data。"""
-    bundle = prepare_training_data(data_dir, cfg, batch_size=batch_size, allow_synthetic=allow_synthetic)
+def _prepare_loaders(data_dir: Path, cfg: dict, batch_size: int):
+    """兼容原接口：返回 (train_loader, val_loader)。完整产物见 prepare_training_data。"""
+    bundle = prepare_training_data(data_dir, cfg, batch_size=batch_size)
     return bundle.train_loader, bundle.val_loader
 
 
@@ -189,12 +189,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--train-aug-copies",
         type=int,
         default=None,
-        help="每个训练集真实分段额外生成的训练集扩增副本数（只作用于训练集，验证/测试集保持纯真实数据；默认读配置 training.train_aug_copies）",
-    )
-    parser.add_argument(
-        "--allow-synthetic",
-        action="store_true",
-        help="允许把 sidecar 标记为 simulator 的合成数据混入训练（默认禁止，仅离线算法调试使用）",
+        help="每个训练集真实分段额外生成的扩增副本数（仅作用于训练集；默认读配置 training.train_aug_copies）",
     )
     parser.add_argument("--dry-run", action="store_true", help="随机输入前向+反向维度自测，不读取真实数据")
     return parser
@@ -222,40 +217,25 @@ def run_training(args: argparse.Namespace) -> int:
     torch.manual_seed(seed)
 
     try:
-        bundle: TrainingBundle = prepare_training_data(
-            data_dir,
-            cfg,
-            batch_size=args.batch_size,
-            allow_synthetic=bool(args.allow_synthetic),
-        )
+        bundle: TrainingBundle = prepare_training_data(data_dir, cfg, batch_size=args.batch_size)
     except (ValueError, ConfigError, ModelNotReadyError) as exc:
         print(f"[train] 数据准备失败，未启动训练也未生成权重: {exc}", file=sys.stderr)
         return 1
 
     st = bundle.stats
     print(
-        f"[train] 数据就绪：CSV 使用 {st['csv_files_used']}/{st['csv_files_total']}（跳过 {st['csv_files_skipped']}，"
-        f"其中排除模拟器 {st['simulator_files_excluded']}）；分段器切出文件数 {st['files_segmenter_cut']}，"
-        f"整试次兜底文件数 {st['files_whole_trial']}"
+        f"[train] 数据就绪：CSV 使用 {st['csv_files_used']}/{st['csv_files_total']}（跳过 {st['csv_files_skipped']}）；"
+        f"分段器切出文件数 {st['files_segmenter_cut']}，整试次兜底文件数 {st['files_whole_trial']}"
     )
     print(
-        f"[train] 分组方式={st['group_by']}（独立组 train/val/test="
-        f"{st['group_split_summary']['train']}/{st['group_split_summary']['val']}/{st['group_split_summary']['test']}），"
-        f"分段样本数 train/val/test={st['segments_train']}/{st['segments_val']}/{st['segments_test']}"
+        f"[train] 分组方式={st['group_by']}（独立组 train/val="
+        f"{st['group_split_summary']['train']}/{st['group_split_summary']['val']}），"
+        f"分段样本数 train/val={st['segments_train']}/{st['segments_val']}"
     )
-    synth_base = int(st.get("train_segments_synthetic_base", 0))
-    base_total = int(st["train_segments_real"]) + synth_base
-    if synth_base > 0:
+    if st.get("train_aug_copies", 0) > 0:
         print(
-            f"[train] 基础训练段构成：真实训练分段 {st['train_segments_real']} + 拟合合成替补 {synth_base} = {base_total} 个基础段"
-            "（合成替补已强制只进训练集，验证/测试集 100% 为真实录制）"
-        )
-    extra_aug = int(st.get("train_target_extra_augmented", 0))
-    if st.get("train_aug_copies", 0) > 0 or extra_aug > 0:
-        print(
-            f"[train] 训练集扩增（仅训练集，验证/测试集 100% 真实）：基础训练段 {base_total} 个 + 常规扩增 {st['train_segments_augmented']} 个"
-            f"（每基础段 +{st.get('train_aug_copies', 0)}）+ 目标类专项扩增 {extra_aug} 个"
-            f"（配置 {st.get('class_extra_aug', {})}）= 最终训练样本合计 {st['segments_train']}"
+            f"[train] 训练集扩增（验证集 100% 真实）：基础训练段 {st['train_segments_real']} 个 + "
+            f"扩增 {st['train_segments_augmented']} 个（每段 +{st['train_aug_copies']}）= 合计 {st['segments_train']}"
         )
     print(f"[train] 训练集类别分布: {st['train_class_counts']} | 验证集: {st['val_class_counts']}")
     dn = st.get("denoise") or {}
@@ -317,13 +297,9 @@ def run_training(args: argparse.Namespace) -> int:
                 "group_by": st["group_by"],
                 "train_segments": st["segments_train"],
                 "train_segments_real": st.get("train_segments_real", st["segments_train"]),
-                "train_segments_synthetic_base": st.get("train_segments_synthetic_base", 0),
                 "train_segments_augmented": st.get("train_segments_augmented", 0),
                 "train_aug_copies": st.get("train_aug_copies", 0),
-                "train_target_extra_augmented": st.get("train_target_extra_augmented", 0),
-                "class_extra_aug": st.get("class_extra_aug", {}),
                 "val_segments": st["segments_val"],
-                "allow_synthetic": bool(args.allow_synthetic),
                 "val_accuracy": metrics["accuracy"],
                 "val_macro_f1": metrics["macro_f1"],
             },

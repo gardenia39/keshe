@@ -19,7 +19,6 @@ from common.config import load_app_config
 class AuthService:
     """本地演示登录校验；仅限课设演示，正式使用需改密码哈希存储与防暴力破解。"""
 
-    # TODO(IMPL/C): 将明文演示口令替换为加盐哈希存储、失败次数限制与本地凭据文件权限保护 | 输入: 指导老师对登录安全的要求 | 输出: AuthService.verify 及凭据存储模块 | 验收: 代码与配置中无明文密码，连续错误口令触发锁定或延时且正确口令可登录
     def __init__(self, users: dict[str, str] | None = None) -> None:
         ui_cfg = load_app_config().get("ui", {})
         self.users = users or {

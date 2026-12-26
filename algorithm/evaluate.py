@@ -65,7 +65,7 @@ def save_confusion_matrix_plot(metrics: dict, out_path) -> Path:
         import matplotlib.pyplot as plt
     except ImportError as exc:
         raise ModelNotReadyError(
-            "未安装 matplotlib，无法绘制混淆矩阵，请执行: python -m pip install -r requirements-train.txt"
+            "未安装 matplotlib，无法绘制混淆矩阵，请执行: python -m pip install -r requirements.txt"
         ) from exc
 
     cm = metrics["confusion_matrix"]
