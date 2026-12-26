@@ -1,3 +1,0 @@
--r requirements-core.txt
-pytest>=7.0
-pyinstaller>=6.0

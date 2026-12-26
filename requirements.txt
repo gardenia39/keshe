@@ -1,7 +1,10 @@
-# 一键完整安装（推荐小组成员直接使用）：
-# 包含上位机/串口核心依赖 + 模型训练依赖 + 测试与 PyInstaller 打包工具。
-# 用法（先激活 .venv，或直接写 .venv\Scripts\python.exe）：
-#   python -m pip install -r requirements.txt
--r requirements-train.txt
-pytest>=7.0
+# 上位机运行、模型训练与 exe 打包全部依赖
+PyQt5>=5.15,<6
+pyserial>=3.5
+pyqtgraph>=0.13
+numpy>=1.24
+scipy>=1.10
+torch>=2.0
+scikit-learn>=1.2
+matplotlib>=3.7
 pyinstaller>=6.0
