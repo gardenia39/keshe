@@ -1,0 +1,16 @@
+{
+  "subject_id": "S03",
+  "gesture_label": "down_swipe",
+  "batch_id": "B03",
+  "transport_mode": "real_serial",
+  "nominal_sample_period_ms": 27,
+  "baudrate_config": "115200",
+  "encoding": "utf-8",
+  "note": "真实串口采集的原始 LSB 数据",
+  "created_at": "2026-12-25 16:37:40",
+  "csv_file": "S03_down_swipe_B03_20261225_163740.csv",
+  "sample_count": 118,
+  "filtered": false,
+  "units_note": "acc/gyro 为解析到的原始数值(默认 LSB)，未滤波；t_ms 为上位机单调时钟毫秒",
+  "stopped_at": "2026-12-25 16:37:43"
+}

@@ -8,13 +8,11 @@ dist/
 *.spec
 *.log
 logs/
-data/raw/*.csv
-data/raw/*.json
 !data/raw/README.md
 !data/raw/.gitkeep
 models/*.pt
 models/*.pth
 models/*.onnx
+!models/cnn1d_20261226_144220.pt
 !models/README.md
 !models/.gitkeep
-configs/model_config.json
