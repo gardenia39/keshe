@@ -49,15 +49,19 @@ def test_measured_regex_rejects_trailing_junk():
 
 
 @pytest.mark.skipif(pytest.importorskip("PyQt5") is None, reason="PyQt5 missing")
-def test_app_controller_real_serial_passive_zero_writes(monkeypatch):
+def test_app_controller_real_serial_auto_start_and_stop_commands(monkeypatch):
+    import copy
     from PyQt5.QtCore import QCoreApplication, QEventLoop, QTimer
 
+    from common.config import load_app_config
     from host.app_controller import AppController
 
-    class _PassiveSerialFake:
-        def __init__(self, port, baudrate=115200, timeout_s=0.05):
+    class _StreamSerialFake:
+        def __init__(self, port, baudrate=115200, timeout_s=0.05, dtr=True, rts=None):
             self.port = port
             self.baudrate = baudrate
+            self.dtr = dtr
+            self.rts = rts
             self._open = False
             self.writes = []
             self._payload = ("".join(REAL_LINES) * 20).encode("ascii")
@@ -86,26 +90,39 @@ def test_app_controller_real_serial_passive_zero_writes(monkeypatch):
             time.sleep(0.005)
             return chunk
 
-    monkeypatch.setattr("host.app_controller.PySerialTransport", _PassiveSerialFake)
+    monkeypatch.setattr("host.app_controller.PySerialTransport", _StreamSerialFake)
     app = QCoreApplication.instance() or QCoreApplication([])
+
+    # 1) 默认配置 real_serial_auto_send_commands=True：打开连接自动发 开始，关闭连接自动发 结束
     controller = AppController()
     try:
         assert controller.open_connection(port="COM3", baudrate=115200)
-        assert controller.start_acquisition()
         assert controller.is_acquiring
-
         loop = QEventLoop()
         QTimer.singleShot(250, loop.quit)
         loop.exec_()
-
-        assert controller.total_samples >= 5, f"被动接收未解析到样本: {controller.total_samples}"
+        assert controller.total_samples >= 5
         assert controller.parse_errors == 0
         transport = controller.transport
-        assert transport.writes == [], f"被动模式严禁往真实串口写任何字节，实际写了: {transport.writes}"
-
-        assert controller.stop_acquisition()
-        assert not controller.is_acquiring
-        assert transport.writes == []
+        assert transport.writes == ["开始\n".encode("utf-8")]
+        assert transport.dtr is True
+        controller.close_connection()
+        assert transport.writes == ["开始\n".encode("utf-8"), "结束\n".encode("utf-8")]
     finally:
         controller.shutdown()
+        app.processEvents()
+
+    # 2) 显式配置 real_serial_auto_send_commands=False 时保持被动零写入
+    cfg = copy.deepcopy(load_app_config())
+    cfg["protocol"]["real_serial_auto_send_commands"] = False
+    c2 = AppController(app_config=cfg)
+    try:
+        assert c2.open_connection(port="COM3", baudrate=115200)
+        assert c2.start_acquisition()
+        assert c2.is_acquiring
+        t2 = c2.transport
+        assert c2.stop_acquisition()
+        assert t2.writes == []
+    finally:
+        c2.shutdown()
         app.processEvents()

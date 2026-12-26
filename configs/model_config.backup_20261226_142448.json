@@ -1,0 +1,78 @@
+{
+  "_comment": "复制为 model_config.json 后修改；mean/std 长度必须等于 in_channels；weights_path 指向训练导出的真实权重，不存在时禁止伪造推理结果",
+  "model_version": "cnn1d_20261226_141700",
+  "in_channels": 8,
+  "seq_len": 128,
+  "sample_rate": 37.84,
+  "remove_baseline": true,
+  "num_classes": 6,
+  "mean": [
+    -17.788637161254883,
+    -7.597560405731201,
+    -3.6204288005828857,
+    -0.2524908781051636,
+    -0.18557733297348022,
+    0.7170835733413696,
+    5022.298828125,
+    641.109375
+  ],
+  "std": [
+    3222.90478515625,
+    4958.9794921875,
+    3425.3642578125,
+    464.30181884765625,
+    501.6555480957031,
+    593.92041015625,
+    4635.58984375,
+    639.4960327148438
+  ],
+  "confidence_threshold": 0.2,
+  "cooldown_ms": 800,
+  "weights_path": "models/cnn1d_20261226_141700.pt",
+  "dropout": 0.3,
+  "segmenter": {
+    "energy_threshold": 700.0,
+    "min_duration_ms": 300,
+    "min_segment_rms": 500.0,
+    "max_duration_ms": 1800,
+    "silence_ms": 250,
+    "cooldown_ms": 150,
+    "window_ms": 200
+  },
+  "training": {
+    "group_by": "session",
+    "val_size": 0.2,
+    "test_size": 0.0,
+    "seed": 42,
+    "min_segment_samples": 4,
+    "fallback_whole_trial": true,
+    "single_gesture_per_trial": true,
+    "train_aug_copies": 4,
+    "lr": 0.001
+  },
+  "class_labels": [
+    "left_swipe",
+    "right_swipe",
+    "up_swipe",
+    "down_swipe",
+    "circle_cw",
+    "other"
+  ],
+  "trained_at": "20261226_141700",
+  "data_dir": "data\\raw",
+  "training_summary": {
+    "seed": 42,
+    "epochs": 30,
+    "batch_size": 32,
+    "group_by": "session",
+    "train_segments": 60,
+    "train_segments_real": 9,
+    "train_segments_synthetic_base": 3,
+    "train_segments_augmented": 48,
+    "train_aug_copies": 4,
+    "val_segments": 6,
+    "allow_synthetic": false,
+    "val_accuracy": 1.0,
+    "val_macro_f1": 1.0
+  }
+}

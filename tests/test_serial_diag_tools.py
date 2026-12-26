@@ -108,10 +108,22 @@ class _FakeSerial:
     def __init__(self, port, baudrate, **kwargs):
         self.port = port
         self.baudrate = baudrate
+        self.kwargs = dict(kwargs)
+        self.dtr_states = []
+        self.rts_states = []
         self.is_open = True
         self.writes = []
         self._chunks = list(self.scripted_chunks)
         _FakeSerial.instances.append(self)
+
+    def setDTR(self, value):
+        self.dtr_states.append(bool(value))
+
+    def setRTS(self, value):
+        self.rts_states.append(bool(value))
+
+    def reset_input_buffer(self):
+        pass
 
     scripted_chunks: list[bytes] = []
 
@@ -137,6 +149,28 @@ def _install_fake_serial(monkeypatch, chunks):
     fake_mod.PARITY_NONE = "N"
     fake_mod.STOPBITS_ONE = 1
     monkeypatch.setitem(sys.modules, "serial", fake_mod)
+
+
+def test_pyserial_transport_asserts_dtr_by_default(monkeypatch):
+    import sys
+    import types
+    from host.serial_transport import PySerialTransport
+
+    _install_fake_serial(monkeypatch, [b""])
+    tr = PySerialTransport(port="COM3", baudrate=115200)
+    tr.open()
+    inst = _FakeSerial.instances[-1]
+    assert inst.dtr_states == [True]
+    assert inst.rts_states == []
+    assert inst.kwargs["dsrdtr"] is False and inst.kwargs["rtscts"] is False and inst.kwargs["xonxoff"] is False
+    assert tr.is_open
+    tr.close()
+
+    tr2 = PySerialTransport(port="COM3", baudrate=115200, dtr=False, rts=False)
+    tr2.open()
+    inst2 = _FakeSerial.instances[-1]
+    assert inst2.dtr_states == [False] and inst2.rts_states == [False]
+    tr2.close()
 
 
 def test_raw_capture_passive_bin_exact_and_txt(monkeypatch, tmp_path):

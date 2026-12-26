@@ -1,0 +1,90 @@
+{
+  "_comment": "复制为 model_config.json 后修改；mean/std 长度必须等于 in_channels；weights_path 指向训练导出的真实权重，不存在时禁止伪造推理结果",
+  "model_version": "cnn1d_20261226_144220",
+  "in_channels": 8,
+  "seq_len": 128,
+  "sample_rate": 37.84,
+  "remove_baseline": true,
+  "median_kernel_size": 3,
+  "lowpass_cutoff_hz": 10.0,
+  "lowpass_order": 2,
+  "num_classes": 6,
+  "mean": [
+    -4.260569095611572,
+    3.832476854324341,
+    -8.622672080993652,
+    0.5437957644462585,
+    -0.2913871705532074,
+    -0.2808530628681183,
+    5205.35986328125,
+    574.971923828125
+  ],
+  "std": [
+    3381.830322265625,
+    5263.00146484375,
+    3696.286865234375,
+    538.9534301757812,
+    517.1453247070312,
+    417.2813720703125,
+    5069.78515625,
+    633.595947265625
+  ],
+  "confidence_threshold": 0.2,
+  "cooldown_ms": 800,
+  "weights_path": "models/cnn1d_20261226_144220.pt",
+  "dropout": 0.3,
+  "segmenter": {
+    "energy_threshold": 700.0,
+    "min_duration_ms": 300,
+    "min_segment_rms": 500.0,
+    "max_duration_ms": 1800,
+    "silence_ms": 250,
+    "cooldown_ms": 150,
+    "window_ms": 200
+  },
+  "training": {
+    "group_by": "subject",
+    "val_size": 0.2,
+    "test_size": 0.0,
+    "seed": 42,
+    "min_segment_samples": 4,
+    "fallback_whole_trial": true,
+    "single_gesture_per_trial": true,
+    "train_aug_copies": 8,
+    "class_extra_aug": {},
+    "axis_purity_groups": {},
+    "lr": 0.001
+  },
+  "class_labels": [
+    "left_swipe",
+    "right_swipe",
+    "up_swipe",
+    "down_swipe",
+    "circle_cw",
+    "other"
+  ],
+  "trained_at": "20261226_144220",
+  "data_dir": "D:\\Desktop\\课设代码\\gesture_recognition\\data\\raw",
+  "training_summary": {
+    "seed": 42,
+    "epochs": 30,
+    "batch_size": 32,
+    "group_by": "subject",
+    "train_segments": 549,
+    "train_segments_real": 61,
+    "train_segments_synthetic_base": 0,
+    "train_segments_augmented": 488,
+    "train_aug_copies": 8,
+    "train_target_extra_augmented": 0,
+    "class_extra_aug": {},
+    "val_segments": 12,
+    "allow_synthetic": false,
+    "val_accuracy": 1.0,
+    "val_macro_f1": 1.0
+  },
+  "denoise": {
+    "median_kernel_size": 3,
+    "lowpass_cutoff_hz": 10.0,
+    "lowpass_order": 2
+  }
+}

@@ -95,8 +95,13 @@ def capture(
         stopbits=serial.STOPBITS_ONE,
         timeout=0.1,
         write_timeout=1.0,
+        dsrdtr=False,
+        rtscts=False,
+        xonxoff=False,
     )
-    print(f"已打开 {port} @ {baud} 8N1（被动监听 {duration:.1f}s）-> {bin_path} / {txt_path}")
+    ser.setDTR(True)
+    ser.reset_input_buffer()
+    print(f"已打开 {port} @ {baud} 8N1（已拉高 DTR，被动监听 {duration:.1f}s）-> {bin_path} / {txt_path}")
     raw_all = bytearray()
     t0 = time.monotonic()
     send_at = t0 + max(0.0, send_delay_s) if send is not None else None

@@ -56,3 +56,42 @@ def augment_segment(
             )
         )
     return RawSegment(samples=samples, start_t_ms=seg.start_t_ms, end_t_ms=seg.end_t_ms, reason=f"{seg.reason}+aug")
+
+
+def axis_purity_enhance_segment(
+    seg: RawSegment,
+    primary_axis: int,
+    cross_axes: list[int],
+    rng: np.random.RandomState,
+    noise_sigma: np.ndarray,
+    primary_range: tuple[float, float] = (1.2, 1.4),
+    cross_range: tuple[float, float] = (0.6, 0.8),
+) -> RawSegment:
+    """方向纯度增强：保留原波形时序形状不变，仅放大主轴波形偏离幅度、压缩非主轴杂散分量并加实测噪声。
+
+    例如垂直挥（up/down）放大 az 主轴、压缩 ax/ay 横向杂散分量；水平挥（left/right）反之。
+    """
+    arr = seg.to_six_array()[:, :6]
+    center = arr.mean(axis=0, keepdims=True)
+    dev = arr - center
+
+    alpha = float(rng.uniform(primary_range[0], primary_range[1]))
+    dev[:, primary_axis] *= alpha
+    for c in cross_axes:
+        beta = float(rng.uniform(cross_range[0], cross_range[1]))
+        dev[:, c] *= beta
+
+    sigma = np.maximum(np.asarray(noise_sigma, dtype=np.float64)[:6], np.array([25.0, 25.0, 25.0, 2.0, 2.0, 2.0]))
+    out_arr = center + dev + rng.normal(0.0, 1.0, size=dev.shape) * (0.4 * sigma)
+
+    samples = [
+        SensorSample(
+            t_ms=int(s.t_ms),
+            acc=(float(r[0]), float(r[1]), float(r[2])),
+            gyro=(float(r[3]), float(r[4]), float(r[5])),
+            temp=s.temp,
+            seq=s.seq,
+        )
+        for s, r in zip(seg.samples, out_arr)
+    ]
+    return RawSegment(samples=samples, start_t_ms=seg.start_t_ms, end_t_ms=seg.end_t_ms, reason=f"{seg.reason}+axis_purity_aug")

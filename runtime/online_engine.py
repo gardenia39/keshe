@@ -50,7 +50,7 @@ class OnlineEngine:
             clf_pre = getattr(classifier, "preprocessor", None)
             self.preprocessor = clf_pre if clf_pre is not None else Preprocessor.from_model_config(eff_cfg)
         self.confidence_threshold = (
-            float(confidence_threshold) if confidence_threshold is not None else float(eff_cfg.get("confidence_threshold", 0.3))
+            float(confidence_threshold) if confidence_threshold is not None else float(eff_cfg.get("confidence_threshold", 0.2))
         )
         self.cooldown_ms = int(cooldown_ms) if cooldown_ms is not None else int(eff_cfg.get("cooldown_ms", 1500))
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=max(4, int(queue_maxsize)))

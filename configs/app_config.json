@@ -40,6 +40,10 @@
     "parity": "N",
     "stop_bits": 1,
     "flow_control": "none",
+    "dtr_enabled": true,
+    "dtr_note": "DAPLink CDC 需要主机拉高 DTR(SET_CONTROL_LINE_STATE, DTR=1)才向电脑转发 UART 数据，与 UartAssist 默认行为一致；否则不先开串口助手就收不到字节",
+    "rts_enabled": null,
+    "rts_note": "默认 null 不改 RTS，避免在部分将 RTS 接 NRST 的板子上触发复位；如确认硬件需要可设 true/false",
     "encoding_candidates": ["utf-8", "gbk"],
     "timeout_s": 0.05,
     "poll_interval_ms": 10,
@@ -66,9 +70,9 @@
     "extra_sample_patterns": [
       "^\\s*Acel:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+Gyro:\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s+([-+]?\\d+(?:\\.\\d+)?)\\s*$"
     ],
-    "nominal_sample_period_ms": 106,
-    "real_serial_auto_send_commands": false,
-    "real_serial_auto_send_note": "真实固件实测上电自动连续发数据，默认只收不发：打开连接后自动启动本地实时识别引擎且不往串口写命令字节",
+    "nominal_sample_period_ms": 26,
+    "real_serial_auto_send_commands": true,
+    "real_serial_auto_send_note": "2026-12-26 真机实测：当前固件需发送 UTF-8 开始\\n 才启动输出（回复 正在采集，中文带温度行、CRLF 行尾、约 38.7Hz），发送 结束\\n 停止输出；打开连接自动发开始，关闭连接自动发结束",
     "temp_input_mode": "already_celsius",
     "temp_note_measured": "实测预烧固件 Acel/Gyro 行无温度字段，解析结果 temp=None（CSV 温度列留空），不编造温度值",
     "temp_unit_note": "温度已是摄氏度浮点数(如26.65)，上位机直接float保存，严禁再次执行 raw/340.0+36.53；仅当确认固件发原始温度整数时才改为 raw_register",
@@ -95,7 +99,7 @@
   },
   "online": {
     "queue_maxsize": 256,
-    "confidence_threshold": 0.3,
+    "confidence_threshold": 0.2,
     "cooldown_ms": 800
   }
 }

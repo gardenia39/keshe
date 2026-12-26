@@ -39,7 +39,7 @@ from host.serial_transport import (
     is_daplink_port,
     list_serial_port_infos,
 )
-from host.ui.widgets import PLOT_MODES, ModeBadge, SixChannelPlot
+from host.ui.widgets import PLOT_MODES, ModeBadge, ProbabilityPieWidget, SixChannelPlot
 from runtime.online_engine import REJECTED_LABEL
 
 
@@ -281,17 +281,9 @@ class MainWindow(QMainWindow):
         self.conf_bar.setMaximumHeight(20)
         pv.addWidget(self.big_result_label)
         pv.addWidget(self.conf_bar)
-        self.prob_table = QTableWidget(len(self.classes.labels), 3)
-        self.prob_table.setHorizontalHeaderLabels(["英文标签", "中文名称", "概率"])
-        self.prob_table.verticalHeader().setVisible(False)
-        self.prob_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.prob_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        for row, lbl in enumerate(self.classes.labels):
-            self.prob_table.setItem(row, 0, QTableWidgetItem(lbl))
-            self.prob_table.setItem(row, 1, QTableWidgetItem(self.classes.display_name_for(lbl)))
-            self.prob_table.setItem(row, 2, QTableWidgetItem("0.0%"))
-        self.prob_table.setFixedHeight(205)
-        pv.addWidget(self.prob_table)
+        self.prob_pie = ProbabilityPieWidget(list(self.classes.labels), dict(self.classes.display_names))
+        self.prob_pie.setFixedHeight(215)
+        pv.addWidget(self.prob_pie)
         self.history_table = QTableWidget(0, 4)
         self.history_table.setHorizontalHeaderLabels(["时间", "手势", "置信度", "来源"])
         self.history_table.verticalHeader().setVisible(False)
@@ -554,9 +546,7 @@ class MainWindow(QMainWindow):
             self.big_result_label.setStyleSheet("font-size: 24px; font-weight: bold; color: #1d3557; padding: 6px;")
         self.conf_bar.setValue(max(0, min(100, int(round(pred.confidence * 100)))))
 
-        for row, lbl in enumerate(self.classes.labels):
-            prob = float(pred.probs.get(lbl, 0.0))
-            self.prob_table.item(row, 2).setText(f"{prob:.1%}")
+        self.prob_pie.set_probabilities(pred.probs)
 
         t_str = datetime.fromtimestamp(pred.timestamp_ms / 1000.0).strftime("%H:%M:%S")
         row_idx = 0
@@ -577,6 +567,16 @@ class MainWindow(QMainWindow):
         if not connected:
             self._flush_raw_tail()
             self.link_stats_label.setText("实时数据：未连接串口")
+        else:
+            # 新连接开始时清掉上次残留的文件波形/旧时间原点/手动视角与暂停状态，确保实时曲线立即可见
+            self.six_plot.clear()
+            self._plot_paused = False
+            self.pause_plot_btn.setText("暂停刷新显示")
+            if not self.auto_follow_check.isChecked():
+                self.auto_follow_check.setChecked(True)
+            else:
+                self.six_plot.auto_follow = True
+            self.plot_info_label.setText("新串口连接已开始：显示实时波形（横轴从 0 开始，自动跟随最近窗口）")
         self.conn_status_label.setText(("已连接：" + desc) if connected else ("未连接" if desc == "未连接" else f"未连接（{desc}）"))
         self._sync_button_states()
         self._on_acquisition_changed(self.controller.is_acquiring)

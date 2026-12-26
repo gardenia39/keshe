@@ -25,12 +25,21 @@ class BaseTransport(ABC):
 
 
 class PySerialTransport(BaseTransport):
-    """基于 pyserial 的真实串口；pyserial 延迟到 open() 时导入，缺依赖不影响模拟模式。"""
+    """基于 pyserial 的真实串口；默认拉高 DTR 触发 DAPLink CDC 数据转发（与串口助手默认行为一致）。"""
 
-    def __init__(self, port: str, baudrate: int = 115200, timeout_s: float = 0.05) -> None:
+    def __init__(
+        self,
+        port: str,
+        baudrate: int = 115200,
+        timeout_s: float = 0.05,
+        dtr: bool = True,
+        rts: bool | None = None,
+    ) -> None:
         self.port = port
         self.baudrate = int(baudrate)
         self.timeout_s = float(timeout_s)
+        self.dtr = bool(dtr)
+        self.rts = None if rts is None else bool(rts)
         self._serial: Any = None
 
     @property
@@ -53,10 +62,24 @@ class PySerialTransport(BaseTransport):
                 stopbits=serial.STOPBITS_ONE,
                 timeout=self.timeout_s,
                 write_timeout=1.0,
+                dsrdtr=False,
+                rtscts=False,
+                xonxoff=False,
             )
+            if self.rts is not None:
+                self._serial.setRTS(self.rts)
+            self._serial.setDTR(self.dtr)
+            self._serial.reset_input_buffer()
         except Exception as exc:
+            if self._serial is not None:
+                try:
+                    self._serial.close()
+                except Exception:
+                    pass
             self._serial = None
-            raise TransportError(f"打开串口失败 ({self.port} @ {self.baudrate}): {exc}") from exc
+            raise TransportError(
+                f"打开串口失败 ({self.port} @ {self.baudrate}): {exc}（若端口被 UartAssist 等工具占用请先关闭）"
+            ) from exc
 
     def close(self) -> None:
         if self._serial is not None:

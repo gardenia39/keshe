@@ -45,10 +45,12 @@ class _FakeRealTransport:
 
     last_instance = None
 
-    def __init__(self, port, baudrate=115200, timeout_s=0.05):
+    def __init__(self, port, baudrate=115200, timeout_s=0.05, dtr=True, rts=None):
         self.port = port
         self.baudrate = baudrate
         self.timeout_s = timeout_s
+        self.dtr = dtr
+        self.rts = rts
         self._open = False
         self.writes = []
         self._counter = 0
@@ -97,7 +99,7 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         ):
             assert not hasattr(window, removed_attr)
 
-        # 2. 打开真实串口 -> 后台线程读字节 -> 解析 -> 曲线与串口卡片数据状态更新（被动模式不写串口）
+        # 2. 打开真实串口 -> 自动发送开始命令并读字节 -> 解析 -> 曲线与串口卡片数据状态更新
         window.open_btn.click()
         assert controller.is_connected
         _pump_events(2000, until=lambda: controller.total_samples >= 30)
@@ -106,7 +108,9 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         t_arr, values = controller.get_plot_snapshot()
         assert values.shape[0] == 6 and values.shape[1] >= 20 and len(t_arr) == values.shape[1]
         assert str(controller.total_samples) in window.link_stats_label.text()
-        assert _FakeRealTransport.last_instance.writes == []
+        start_b = "开始\n".encode("utf-8")
+        stop_b = "结束\n".encode("utf-8")
+        assert _FakeRealTransport.last_instance.writes == [start_b]
 
         # 2b. 已移除硬件控制按钮：打开串口连接后自动启动本地实时识别，且可用结果面板里的勾选框启停
         assert controller.is_acquiring
@@ -116,7 +120,7 @@ def test_main_window_real_serial_pipeline_end_to_end(monkeypatch):
         assert not window.realtime_check.isChecked()
         window.realtime_check.setChecked(True)
         assert controller.is_acquiring
-        assert _FakeRealTransport.last_instance.writes == []
+        assert _FakeRealTransport.last_instance.writes == [start_b, stop_b, start_b]
 
         # 3. 暂停显示与清空曲线按钮响应正常
         window.pause_plot_btn.click()

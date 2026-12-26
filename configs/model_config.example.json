@@ -3,12 +3,33 @@
   "model_version": "cnn1d_v1_untrained",
   "in_channels": 8,
   "seq_len": 128,
-  "sample_rate": 38.14,
+  "sample_rate": 37.84,
   "remove_baseline": true,
+  "median_kernel_size": 3,
+  "lowpass_cutoff_hz": 10.0,
+  "lowpass_order": 2,
   "num_classes": 6,
-  "mean": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  "std": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-  "confidence_threshold": 0.3,
+  "mean": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "std": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "confidence_threshold": 0.2,
   "cooldown_ms": 800,
   "weights_path": "models/best_model.pt",
   "dropout": 0.3,
@@ -22,14 +43,16 @@
     "window_ms": 200
   },
   "training": {
-    "group_by": "session",
+    "group_by": "subject",
     "val_size": 0.2,
     "test_size": 0.0,
     "seed": 42,
     "min_segment_samples": 4,
     "fallback_whole_trial": true,
     "single_gesture_per_trial": true,
-    "train_aug_copies": 4,
+    "train_aug_copies": 8,
+    "class_extra_aug": {},
+    "axis_purity_groups": {},
     "lr": 0.001
   }
 }

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pyqtgraph as pg
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt, QRectF, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 CHANNEL_NAMES = ("ax", "ay", "az", "gx", "gy", "gz")
@@ -164,6 +167,98 @@ class SixChannelPlot(QWidget):
         for curve in self._curves:
             curve.setData([], [])
         self._plot_items[0].getViewBox().setXRange(0.0, self.window_s, padding=0.0)
+
+
+PIE_COLORS = ("#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b")
+
+
+class ProbabilityPieWidget(QWidget):
+    """各类别 softmax 概率饼图：左侧饼图 + 右侧带色块的中文/英文图例与精确百分比，最高项加粗高亮。"""
+
+    def __init__(self, labels: list[str], display_names: dict[str, str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.labels = list(labels)
+        self.display_names = dict(display_names)
+        self._probs: dict[str, float] = {lbl: 0.0 for lbl in self.labels}
+        self.setMinimumHeight(215)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_probabilities(self, probs: dict[str, float] | None) -> None:
+        p = probs or {}
+        self._probs = {lbl: max(0.0, float(p.get(lbl, 0.0))) for lbl in self.labels}
+        self.update()
+
+    def get_probability(self, label: str) -> float:
+        return float(self._probs.get(label, 0.0))
+
+    def legend_texts(self) -> list[str]:
+        return [f"{self.display_names.get(l, l)}  {self._probs.get(l, 0.0):.1%}" for l in self.labels]
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt 命名约定)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            w = float(self.width())
+            h = float(self.height())
+            side = max(60.0, min(h - 14.0, 195.0, w * 0.45))
+            x0, y0 = 10.0, (h - side) / 2.0
+            pie_rect = QRectF(x0, y0, side, side)
+
+            vals = [self._probs.get(l, 0.0) for l in self.labels]
+            total = sum(vals)
+            best_idx = int(np.argmax(vals)) if vals and total > 0 else -1
+
+            painter.setPen(QPen(QColor("#ffffff"), 1.5))
+            if total <= 0:
+                painter.setBrush(QColor("#e6e9ec"))
+                painter.drawEllipse(pie_rect)
+                painter.setPen(QColor("#7a858e"))
+                painter.setFont(QFont("Microsoft YaHei", 10))
+                painter.drawText(pie_rect, Qt.AlignCenter, "等待识别")
+            else:
+                start_angle = 90 * 16
+                cx, cy, r = x0 + side / 2.0, y0 + side / 2.0, side / 2.0
+                for i, v in enumerate(vals):
+                    if v <= 0:
+                        continue
+                    span = int(round(16.0 * 360.0 * (v / total)))
+                    color = QColor(PIE_COLORS[i % len(PIE_COLORS)])
+                    painter.setBrush(color)
+                    painter.drawPie(pie_rect, start_angle, span)
+
+                    if v / total >= 0.07:
+                        mid_deg = (start_angle + span / 2.0) / 16.0
+                        rad = math.radians(mid_deg)
+                        tx = cx + 0.62 * r * math.cos(rad)
+                        ty = cy - 0.62 * r * math.sin(rad)
+                        lbl_rect = QRectF(tx - 32, ty - 12, 64, 24)
+                        painter.setPen(QColor("#ffffff"))
+                        painter.setFont(QFont("Microsoft YaHei", 9, QFont.Bold))
+                        painter.drawText(lbl_rect, Qt.AlignCenter, f"{vals[i]:.0%}")
+                        painter.setPen(QPen(QColor("#ffffff"), 1.5))
+                    start_angle += span
+
+            lx = x0 + side + 20.0
+            lw = max(80.0, w - lx - 10.0)
+            row_h = side / max(1, len(self.labels))
+            font = QFont("Microsoft YaHei", 10)
+            for i, lbl in enumerate(self.labels):
+                ry = y0 + i * row_h
+                swatch = QRectF(lx, ry + row_h / 2.0 - 6, 12, 12)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(PIE_COLORS[i % len(PIE_COLORS)]))
+                painter.drawRoundedRect(swatch, 2, 2)
+
+                font.setBold(i == best_idx)
+                painter.setFont(font)
+                painter.setPen(QColor("#1d2d3a" if i == best_idx else "#333333"))
+                name_rect = QRectF(lx + 20.0, ry, lw - 20.0, row_h)
+                cn = self.display_names.get(lbl, lbl)
+                painter.drawText(name_rect, Qt.AlignLeft | Qt.AlignVCenter, cn)
+                pct_rect = QRectF(lx + 20.0, ry, lw - 24.0, row_h)
+                painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"{vals[i]:.1%}")
+        finally:
+            painter.end()
 
 
 class ModeBadge(QLabel):

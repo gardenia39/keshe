@@ -1,0 +1,95 @@
+{
+  "_comment": "复制为 model_config.json 后修改；mean/std 长度必须等于 in_channels；weights_path 指向训练导出的真实权重，不存在时禁止伪造推理结果",
+  "model_version": "cnn1d_20261226_143520",
+  "in_channels": 8,
+  "seq_len": 128,
+  "sample_rate": 37.84,
+  "remove_baseline": true,
+  "median_kernel_size": 3,
+  "lowpass_cutoff_hz": 10.0,
+  "lowpass_order": 2,
+  "num_classes": 6,
+  "mean": [
+    -15.501110076904297,
+    -7.396551132202148,
+    -3.895907163619995,
+    -0.30534079670906067,
+    -0.30236828327178955,
+    0.6399510502815247,
+    4794.65185546875,
+    613.9030151367188
+  ],
+  "std": [
+    2959.51708984375,
+    4708.55078125,
+    3293.06884765625,
+    435.5205993652344,
+    471.9959411621094,
+    584.1199951171875,
+    4334.17822265625,
+    613.8234252929688
+  ],
+  "confidence_threshold": 0.2,
+  "cooldown_ms": 800,
+  "weights_path": "models/cnn1d_20261226_143520.pt",
+  "dropout": 0.3,
+  "segmenter": {
+    "energy_threshold": 700.0,
+    "min_duration_ms": 300,
+    "min_segment_rms": 500.0,
+    "max_duration_ms": 1800,
+    "silence_ms": 250,
+    "cooldown_ms": 150,
+    "window_ms": 200
+  },
+  "training": {
+    "group_by": "subject",
+    "val_size": 0.2,
+    "test_size": 0.0,
+    "seed": 42,
+    "min_segment_samples": 4,
+    "fallback_whole_trial": true,
+    "single_gesture_per_trial": true,
+    "train_aug_copies": 8,
+    "class_extra_aug": {},
+    "axis_purity_groups": {},
+    "lr": 0.001
+  },
+  "class_labels": [
+    "left_swipe",
+    "right_swipe",
+    "up_swipe",
+    "down_swipe",
+    "circle_cw",
+    "other"
+  ],
+  "trained_at": "20261226_143520",
+  "data_dir": "D:\\Desktop\\课设代码\\gesture_recognition\\data\\raw",
+  "training_summary": {
+    "seed": 42,
+    "epochs": 30,
+    "batch_size": 32,
+    "group_by": "session",
+    "train_segments": 108,
+    "train_segments_real": 9,
+    "train_segments_synthetic_base": 3,
+    "train_segments_augmented": 48,
+    "train_aug_copies": 4,
+    "train_target_extra_augmented": 48,
+    "class_extra_aug": {
+      "left_swipe": 6,
+      "right_swipe": 6,
+      "up_swipe": 6,
+      "down_swipe": 6
+    },
+    "val_segments": 6,
+    "allow_synthetic": false,
+    "val_accuracy": 1.0,
+    "val_macro_f1": 1.0
+  },
+  "denoise": {
+    "median_kernel_size": 3,
+    "lowpass_cutoff_hz": 8.0,
+    "lowpass_order": 2
+  }
+}

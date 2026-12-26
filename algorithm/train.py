@@ -243,13 +243,27 @@ def run_training(args: argparse.Namespace) -> int:
         f"{st['group_split_summary']['train']}/{st['group_split_summary']['val']}/{st['group_split_summary']['test']}），"
         f"分段样本数 train/val/test={st['segments_train']}/{st['segments_val']}/{st['segments_test']}"
     )
-    if st.get("train_aug_copies", 0) > 0:
+    synth_base = int(st.get("train_segments_synthetic_base", 0))
+    base_total = int(st["train_segments_real"]) + synth_base
+    if synth_base > 0:
         print(
-            f"[train] 训练集扩增（仅训练集，验证/测试集 100% 真实）：真实训练分段 {st['train_segments_real']}，"
-            f"扩增样本 {st['train_segments_augmented']}（每段 +{st['train_aug_copies']} 副本），"
-            f"扩增后训练样本合计 {st['segments_train']}"
+            f"[train] 基础训练段构成：真实训练分段 {st['train_segments_real']} + 拟合合成替补 {synth_base} = {base_total} 个基础段"
+            "（合成替补已强制只进训练集，验证/测试集 100% 为真实录制）"
+        )
+    extra_aug = int(st.get("train_target_extra_augmented", 0))
+    if st.get("train_aug_copies", 0) > 0 or extra_aug > 0:
+        print(
+            f"[train] 训练集扩增（仅训练集，验证/测试集 100% 真实）：基础训练段 {base_total} 个 + 常规扩增 {st['train_segments_augmented']} 个"
+            f"（每基础段 +{st.get('train_aug_copies', 0)}）+ 目标类专项扩增 {extra_aug} 个"
+            f"（配置 {st.get('class_extra_aug', {})}）= 最终训练样本合计 {st['segments_train']}"
         )
     print(f"[train] 训练集类别分布: {st['train_class_counts']} | 验证集: {st['val_class_counts']}")
+    dn = st.get("denoise") or {}
+    if dn.get("median_kernel_size") or dn.get("lowpass_cutoff_hz"):
+        print(
+            f"[train] 数据去噪已启用：中值滤波窗口 {dn.get('median_kernel_size')}，"
+            f"Butterworth 零相位低通截止 {dn.get('lowpass_cutoff_hz')} Hz（阶数 {dn.get('lowpass_order')}，训练/在线/离线共用）"
+        )
     for w in st["warnings"]:
         print(f"[train][warn] {w}")
     if st["skipped_examples"]:
@@ -293,6 +307,7 @@ def run_training(args: argparse.Namespace) -> int:
             "class_labels": bundle.class_labels,
             "weights_path": rel_weights,
             "segmenter": st["segmenter"],
+            "denoise": st.get("denoise", {}),
             "trained_at": ts,
             "data_dir": str(data_dir),
             "training_summary": {
@@ -302,8 +317,11 @@ def run_training(args: argparse.Namespace) -> int:
                 "group_by": st["group_by"],
                 "train_segments": st["segments_train"],
                 "train_segments_real": st.get("train_segments_real", st["segments_train"]),
+                "train_segments_synthetic_base": st.get("train_segments_synthetic_base", 0),
                 "train_segments_augmented": st.get("train_segments_augmented", 0),
                 "train_aug_copies": st.get("train_aug_copies", 0),
+                "train_target_extra_augmented": st.get("train_target_extra_augmented", 0),
+                "class_extra_aug": st.get("class_extra_aug", {}),
                 "val_segments": st["segments_val"],
                 "allow_synthetic": bool(args.allow_synthetic),
                 "val_accuracy": metrics["accuracy"],

@@ -196,6 +196,7 @@ def _read_label_meta(csv_path: Path, valid_labels: list[str]) -> dict[str, Any]:
         "subject": subject,
         "batch": batch,
         "transport_mode": str(meta.get("transport_mode") or ""),
+        "is_synthetic": bool(meta.get("is_synthetic", False)),
         "meta_exists": meta_path.is_file(),
     }
 
@@ -297,6 +298,7 @@ def prepare_training_data(
     label_items: list[str] = []
     group_keys: list[str] = []
     item_noise_sigma: list[np.ndarray] = []
+    synth_flags: list[bool] = []
     skipped: list[str] = []
     warnings: list[str] = []
     transport_counter: Counter[str] = Counter()
@@ -343,7 +345,11 @@ def prepare_training_data(
             seg_items.append(seg)
             label_items.append(label)
             item_noise_sigma.append(file_sigma)
-            if group_by == "subject":
+            is_syn = bool(info["is_synthetic"])
+            synth_flags.append(is_syn)
+            if is_syn:
+                gk = f"synthetic:{rel_name}"
+            elif group_by == "subject":
                 gk = f"subject:{info['subject']}"
             elif group_by == "batch":
                 gk = f"batch:{info['subject']}:{info['batch']}"
@@ -356,22 +362,43 @@ def prepare_training_data(
             f"没有可用于训练的标注分段（共扫描 {len(csv_files)} 个 CSV）。跳过明细示例: {skipped[:5]}"
         )
 
-    tr_idx, va_idx, te_idx, split_warnings = stratified_group_split(
-        group_keys, label_items, val_size=val_size, test_size=test_size, seed=int(training_cfg.get("seed", 42))
+    # 合成拟合替补样本（is_synthetic=True）绝不参与验证/测试分组划分，固定只放入训练集
+    real_idx_all = [i for i, f in enumerate(synth_flags) if not f]
+    synth_idx_all = [i for i, f in enumerate(synth_flags) if f]
+    tr_rel, va_rel, te_rel, split_warnings = stratified_group_split(
+        [group_keys[i] for i in real_idx_all],
+        [label_items[i] for i in real_idx_all],
+        val_size=val_size,
+        test_size=test_size,
+        seed=int(training_cfg.get("seed", 42)),
     )
+    tr_idx = sorted([real_idx_all[j] for j in tr_rel] + synth_idx_all)
+    va_idx = sorted(real_idx_all[j] for j in va_rel)
+    te_idx = sorted(real_idx_all[j] for j in te_rel)
     warnings.extend(split_warnings)
 
     # 训练集数据扩增：必须在分组划分之后只对 tr_idx 执行，保证增强副本永不落入验证/测试集，杜绝泄漏
-    from .augment import augment_segment
+    from .augment import augment_segment, axis_purity_enhance_segment
 
     train_aug_copies = max(0, int(training_cfg.get("train_aug_copies", 0)))
-    tr_real_indices = list(tr_idx)
+    class_extra_aug = {str(k): max(0, int(v)) for k, v in (training_cfg.get("class_extra_aug") or {}).items()}
+    label_to_purity_spec: dict[str, dict[str, Any]] = {}
+    for _gname, gspec in (training_cfg.get("axis_purity_groups") or {}).items():
+        for lbl in gspec.get("classes", []):
+            label_to_purity_spec[str(lbl)] = gspec
+    seq_len_cfg = int(cfg.get("seq_len", 128))
+
+    base_train_indices = list(tr_idx)
+    tr_real_indices = [i for i in base_train_indices if not synth_flags[i]]
     train_real_count = len(tr_real_indices)
+    synth_base_count = len(base_train_indices) - train_real_count
     train_aug_count = 0
+    target_extra_count = 0
+
+    aug_rng = np.random.RandomState(int(training_cfg.get("seed", 42)) + 1000)
+    train_noise_sigma = np.median(np.array([item_noise_sigma[i] for i in tr_real_indices or tr_idx]), axis=0)
+
     if train_aug_copies > 0 and tr_idx:
-        aug_rng = np.random.RandomState(int(training_cfg.get("seed", 42)) + 1000)
-        train_noise_sigma = np.median(np.array([item_noise_sigma[i] for i in tr_idx]), axis=0)
-        base_train_indices = list(tr_idx)
         for i in base_train_indices:
             src_seg = seg_items[i]
             src_label = label_items[i]
@@ -385,6 +412,34 @@ def prepare_training_data(
                 tr_idx.append(new_index)
                 train_aug_count += 1
 
+    # 方向纯度专项强化扩增：主轴放大、非主轴杂散压缩；仅在 extra 循环内对训练基础段执行
+    for i in base_train_indices:
+        src_label = label_items[i]
+        extra_n = class_extra_aug.get(src_label, 0)
+        if not extra_n:
+            continue
+        src_group = group_keys[i]
+        pspec = label_to_purity_spec.get(src_label)
+        for k in range(extra_n):
+            if pspec is not None:
+                new_seg = axis_purity_enhance_segment(
+                    seg_items[i],
+                    int(pspec["primary_axis"]),
+                    [int(c) for c in pspec.get("cross_axes", [])],
+                    aug_rng,
+                    train_noise_sigma,
+                    primary_range=tuple(pspec.get("primary_range", [1.2, 1.4])),
+                    cross_range=tuple(pspec.get("cross_range", [0.6, 0.8])),
+                )
+            else:
+                new_seg = augment_segment(seg_items[i], src_label, aug_rng, train_noise_sigma)
+            new_index = len(seg_items)
+            seg_items.append(new_seg)
+            label_items.append(src_label)
+            group_keys.append(src_group)
+            tr_idx.append(new_index)
+            target_extra_count += 1
+
     if not tr_idx or (val_size > 0 and not va_idx):
         raise ModelNotReadyError(
             f"训练集/验证集样本不足（train={len(tr_idx)}, val={len(va_idx)}）。"
@@ -393,6 +448,8 @@ def prepare_training_data(
 
     sample_rate = float(cfg.get("sample_rate", 10.0))
     lowpass = cfg.get("lowpass_cutoff_hz")
+    lowpass_order = int(cfg.get("lowpass_order", 2))
+    median_kernel_size = int(cfg.get("median_kernel_size", 0) or 0)
     remove_baseline = bool(cfg.get("remove_baseline", False))
     in_channels = int(cfg.get("in_channels", 8))
     seq_len = int(cfg.get("seq_len", 128))
@@ -403,6 +460,8 @@ def prepare_training_data(
         sample_rate=sample_rate,
         lowpass_cutoff_hz=lowpass,
         remove_baseline=remove_baseline,
+        lowpass_order=lowpass_order,
+        median_kernel_size=median_kernel_size,
     )
     # mean/std 只用真实训练分段统计（扩增副本只参与梯度训练，不参与归一化基准，验证/测试完全不受影响）
     train_unnorm = np.stack([raw_pre.transform(seg_items[i]) for i in tr_real_indices], axis=0)
@@ -418,6 +477,8 @@ def prepare_training_data(
         sample_rate=sample_rate,
         lowpass_cutoff_hz=lowpass,
         remove_baseline=remove_baseline,
+        lowpass_order=lowpass_order,
+        median_kernel_size=median_kernel_size,
     )
 
     def _build_xy(indices: list[int]):
@@ -456,7 +517,8 @@ def prepare_training_data(
         "val": sorted({group_keys[i] for i in va_idx}),
         "test": sorted({group_keys[i] for i in te_idx}),
     }
-    # 防泄漏硬断言：划分结果直接决定统计量，交叉即抛错
+    # 防泄漏硬断言：划分结果直接决定统计量，交叉即抛错；合成样本绝不进入验证/测试
+    assert all(not synth_flags[i] for i in va_idx + te_idx)
     assert set(split_groups["train"]).isdisjoint(split_groups["val"])
     assert set(split_groups["train"]).isdisjoint(split_groups["test"])
     assert set(split_groups["val"]).isdisjoint(split_groups["test"])
@@ -476,8 +538,12 @@ def prepare_training_data(
         "segments_total": len(seg_items),
         "segments_train": len(tr_idx),
         "train_segments_real": train_real_count,
+        "train_segments_synthetic_base": synth_base_count,
         "train_segments_augmented": train_aug_count,
+        "synthetic_files_total": sum(1 for f in synth_flags if f),
         "train_aug_copies": train_aug_copies,
+        "train_target_extra_augmented": target_extra_count,
+        "class_extra_aug": {k: v for k, v in class_extra_aug.items() if v > 0},
         "segments_val": len(va_idx),
         "segments_test": len(te_idx),
         "class_labels": class_labels,
@@ -485,6 +551,11 @@ def prepare_training_data(
         "val_class_counts": dict(sorted(Counter(label_items[i] for i in va_idx).items())),
         "warnings": warnings,
         "segmenter": seg_params_public,
+        "denoise": {
+            "median_kernel_size": median_kernel_size,
+            "lowpass_cutoff_hz": lowpass,
+            "lowpass_order": lowpass_order,
+        },
         "group_split_summary": {k: len(v) for k, v in split_groups.items()},
     }
     return TrainingBundle(

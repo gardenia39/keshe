@@ -6,7 +6,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
 from common.config import CONFIG_DIR, load_app_config, load_classes, load_json
 from common.types import Prediction, SensorSample
@@ -38,7 +38,8 @@ class AppController(QObject):
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
-        self.app_config = app_config or load_app_config()
+        self._config_from_disk = app_config is None
+        self.app_config = app_config if app_config is not None else load_app_config()
         self.classifier: BaseClassifier = classifier if classifier is not None else MockClassifier()
         self.transport: BaseTransport | None = None
         self.worker: SerialWorker | None = None
@@ -125,6 +126,8 @@ class AppController(QObject):
             self.status_message.emit("连接已打开；如需切换串口或波特率请先关闭连接")
             return True
 
+        if self._config_from_disk:
+            self.app_config = load_app_config()
         proto_cfg = self.app_config["protocol"]
         serial_cfg = self.app_config["serial"]
         self.encoding = encoding or proto_cfg.get("encoding", "utf-8")
@@ -133,8 +136,13 @@ class AppController(QObject):
             self.status_message.emit("未指定串口号：请点击“刷新串口”选择真实 COM 口（默认预选 DAPLink）")
             return False
         br = int(baudrate or serial_cfg.get("baudrate", 115200))
+        rts_cfg = serial_cfg.get("rts_enabled", None)
         transport: BaseTransport = PySerialTransport(
-            port=port, baudrate=br, timeout_s=float(serial_cfg.get("timeout_s", 0.05))
+            port=port,
+            baudrate=br,
+            timeout_s=float(serial_cfg.get("timeout_s", 0.05)),
+            dtr=bool(serial_cfg.get("dtr_enabled", True)),
+            rts=None if rts_cfg is None else bool(rts_cfg),
         )
         desc = f"真实串口 {port} @ {br}（8N1）"
 
@@ -170,9 +178,27 @@ class AppController(QObject):
         self.connection_changed.emit(True, desc)
         self.status_message.emit(f"已连接：{desc}")
         self.parse_stats_changed.emit(0, 0, 0, 0.0)
-        # 界面已移除“开始采集”按钮，连接真实串口后自动启动本地实时识别（被动模式仍 0 字节写出）
+        # 界面已移除“开始采集”按钮，连接真实串口后自动启动本地实时识别
         self.start_acquisition()
+        if self._auto_send_commands() and self._total_samples == 0:
+            QTimer.singleShot(1200, self._retry_start_command_once)
         return True
+
+    def _retry_start_command_once(self) -> None:
+        if (
+            self._connected
+            and self._acquiring
+            and self.transport is not None
+            and self.transport.is_open
+            and self._total_samples == 0
+            and self._auto_send_commands()
+        ):
+            try:
+                line_ending = self.app_config["protocol"].get("line_ending", "\n")
+                self.transport.write(build_start_command(encoding=self.command_encoding(), line_ending=line_ending))
+                self.status_message.emit("1.2 秒内未收到目标板样本，已自动补发一次“开始”命令")
+            except Exception as exc:
+                self.status_message.emit(f"自动补发开始命令失败: {exc}")
 
     def close_connection(self) -> None:
         self.stop_acquisition()
@@ -205,6 +231,9 @@ class AppController(QObject):
             return True
         self._ensure_engine()
         assert self.online_engine is not None
+        online_cfg = self.app_config.get("online", {})
+        self.online_engine.confidence_threshold = float(online_cfg.get("confidence_threshold", 0.2))
+        self.online_engine.cooldown_ms = int(online_cfg.get("cooldown_ms", 800))
         self.online_engine.reset_cooldown()
         self.online_engine.start()
         send_cmd = self._auto_send_commands()
@@ -379,7 +408,7 @@ class AppController(QObject):
         if self.online_engine is None:
             self.online_engine = OnlineEngine(
                 classifier=self.classifier,
-                confidence_threshold=float(online_cfg.get("confidence_threshold", 0.3)),
+                confidence_threshold=float(online_cfg.get("confidence_threshold", 0.2)),
                 cooldown_ms=int(online_cfg.get("cooldown_ms", 1500)),
                 queue_maxsize=int(online_cfg.get("queue_maxsize", 256)),
                 on_result=self.prediction_ready.emit,

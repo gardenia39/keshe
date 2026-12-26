@@ -244,12 +244,70 @@ def test_csv_file_driven_waveform_and_result_card(monkeypatch, tmp_path):
         win._on_offline_result(pred, "离线文件识别完成：向左挥（82.0%）")
         assert "向左挥" in win.big_result_label.text()
         assert win.conf_bar.value() == 82
-        assert win.prob_table.item(0, 2).text() == "82.0%"
+        assert abs(win.prob_pie.get_probability("left_swipe") - 0.82) < 1e-6
+        assert any("82.0%" in t and "向左挥" in t for t in win.prob_pie.legend_texts())
         assert win.history_table.rowCount() == 1
         assert win.history_table.item(0, 3).text() == "真实模型（文件）"
     finally:
         win.close()
         app.processEvents()
+
+
+def test_new_connection_resets_stale_plot_view_state(monkeypatch):
+    import time
+    from common.types import SensorSample
+
+    app, win = _make_window(monkeypatch)
+    try:
+        # 模拟上次查看 CSV 后留下：暂停刷新、取消自动跟随、原点停在很久之前、视图缩放到别处
+        win._plot_paused = True
+        win.pause_plot_btn.setText("恢复刷新显示")
+        win.auto_follow_check.setChecked(False)
+        win.six_plot.auto_follow = False
+        win.six_plot._origin_t_ms = time.monotonic() * 1000 - 600000
+        win.six_plot._plot_items[0].getViewBox().setXRange(1000.0, 2000.0, padding=0.0)
+
+        win._on_connection_changed(True, "真实串口 COM3 @ 115200（8N1）")
+        assert win._plot_paused is False
+        assert win.auto_follow_check.isChecked() is True
+        assert win.six_plot.auto_follow is True
+        assert win.six_plot._origin_t_ms is None
+
+        # 新样本到达后正常画在 [0, 20] 视野内
+        win.six_plot.update_data([1000, 1106, 1212], [[1, 2, 3]] * 6, auto_follow=True)
+        x = win.six_plot._curves[0].xData
+        assert x is not None and len(x) == 3 and x[-1] < 1.0
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_probability_pie_widget_paint_and_update(monkeypatch):
+    from PyQt5.QtGui import QImage, QPainter
+    from host.ui.widgets import ProbabilityPieWidget
+
+    app = QApplication.instance() or QApplication([])
+    labels = ["left_swipe", "right_swipe", "up_swipe", "down_swipe", "circle_cw", "other"]
+    names = {"left_swipe": "向左挥", "right_swipe": "向右挥", "up_swipe": "向上挥", "down_swipe": "向下挥", "circle_cw": "顺时针画圆", "other": "其他"}
+    w = ProbabilityPieWidget(labels, names)
+    w.resize(560, 215)
+
+    for probs in (
+        None,
+        {},
+        {k: 0.0 for k in labels},
+        {"left_swipe": 0.003, "right_swipe": 0.002, "up_swipe": 0.032, "down_swipe": 0.486, "circle_cw": 0.435, "other": 0.042},
+    ):
+        w.set_probabilities(probs)
+        img = QImage(w.width(), w.height(), QImage.Format_RGB32)
+        painter = QPainter(img)
+        w.render(painter)
+        painter.end()
+        assert not img.isNull()
+
+    w.set_probabilities({"left_swipe": 0.7, "other": 0.3})
+    assert abs(sum(w.get_probability(l) for l in labels) - 1.0) < 1e-6
+    assert w.get_probability("left_swipe") == 0.7
 
 
 def test_zero_byte_5s_yellow_warning_offscreen(monkeypatch):

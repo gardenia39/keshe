@@ -164,13 +164,13 @@ class ProtocolParser:
             result.status_messages.append(text)
             self.total_status += 1
 
-        # 同一批字节中解析出的多行若共享同一到达时刻，用标称采样周期回填间隔，避免 t_ms 全部相同
+        # 同一批字节中解析出的多行用标称采样周期回填间隔，且相邻间隔不小于标称周期，避免批量到达时出现 1ms 拥挤时间戳
         now_ms = int(time.monotonic() * 1000)
         n = len(parsed_rows)
         for idx, (ax, ay, az, gx, gy, gz, temp) in enumerate(parsed_rows):
             t_ms = now_ms - (n - 1 - idx) * self._sample_period_ms
-            if t_ms <= self._last_t_ms:
-                t_ms = self._last_t_ms + 1
+            if self._last_t_ms > 0:
+                t_ms = max(t_ms, self._last_t_ms + self._sample_period_ms)
             self._last_t_ms = t_ms
             result.samples.append(
                 SensorSample(t_ms=t_ms, acc=(ax, ay, az), gyro=(gx, gy, gz), temp=temp, seq=self.total_samples + idx)

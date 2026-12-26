@@ -286,6 +286,59 @@ def test_remove_baseline_invariant_to_gravity_offset(tmp_path):
     assert np.allclose(xb.numpy()[:, :6].mean(axis=2), 0.0, atol=0.05)
 
 
+def test_denoise_median_and_zero_phase_lowpass():
+    from algorithm.preprocessing import Preprocessor
+
+    fs = 37.84
+    t = np.arange(60) / fs
+    clean = 2000.0 * np.sin(2 * np.pi * 2.0 * t)
+    hf_noise = 800.0 * np.sin(2 * np.pi * 14.0 * t)
+    rng = np.random.RandomState(3)
+    arr = rng.normal(0, 50, size=(60, 6))
+    arr[:, 0] += clean + hf_noise
+    arr[30, 0] += 15000.0
+
+    pre = Preprocessor(
+        in_channels=6,
+        seq_len=60,
+        sample_rate=fs,
+        median_kernel_size=3,
+        lowpass_cutoff_hz=8.0,
+        lowpass_order=2,
+    )
+    out = pre.transform(arr)
+    assert abs(out[0, 30]) < 4000.0
+    assert np.max(np.abs(out[0])) < 3500.0
+
+    ref = pre.transform(np.repeat(clean[:, None], 6, axis=1))
+    assert np.corrcoef(out[0], ref[0])[0, 1] > 0.98
+    assert abs(int(np.argmax(out[0][:14])) - int(np.argmax(ref[0][:14]))) <= 1
+
+    base_pre = Preprocessor(
+        in_channels=6,
+        seq_len=60,
+        sample_rate=fs,
+        median_kernel_size=3,
+        lowpass_cutoff_hz=8.0,
+        lowpass_order=2,
+        remove_baseline=True,
+    )
+    y1 = base_pre.transform(arr)
+    y2 = base_pre.transform(arr + np.array([18000.0, -12000.0, -30000.0, 400.0, -250.0, 300.0]))
+    assert np.allclose(y1, y2, atol=1e-3)
+
+    cfg = {
+        "in_channels": 6,
+        "seq_len": 60,
+        "sample_rate": fs,
+        "median_kernel_size": 3,
+        "lowpass_cutoff_hz": 8.0,
+        "lowpass_order": 2,
+    }
+    pre2 = Preprocessor.from_model_config(cfg)
+    assert np.allclose(pre.transform(arr), pre2.transform(arr), atol=1e-5)
+
+
 def test_train_only_augmentation_never_touches_val_or_test(tmp_path):
     import torch
 
@@ -310,6 +363,88 @@ def test_train_only_augmentation_never_touches_val_or_test(tmp_path):
     assert b1.stats["segments_val"] == b0.stats["segments_val"]
     xb, yb = next(iter(b1.train_loader))
     assert xb.shape == (8, 8, 32) and torch.isfinite(xb).all()
+
+
+def test_is_synthetic_metadata_forced_to_train_only(tmp_path):
+    import json
+
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    csvs = sorted(data_dir.glob("*.csv"))
+    # 把前 3 个不同类别的文件显式标成合成替补样本
+    marked_labels = set()
+    for p in csvs:
+        meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+        lbl = meta["gesture_label"]
+        if lbl not in marked_labels and len(marked_labels) < 3:
+            meta["is_synthetic"] = True
+            meta["transport_mode"] = "synthetic_fit"
+            p.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            marked_labels.add(lbl)
+
+    cfg = _test_model_cfg()
+    cfg["training"]["train_aug_copies"] = 2
+    b = prepare_training_data(data_dir, cfg, batch_size=8)
+    assert b.stats["synthetic_files_total"] == 3
+    assert b.stats["train_segments_synthetic_base"] == 3
+    assert all(g.startswith("synthetic:") for g in b.train_groups if g.startswith("synthetic:"))
+    assert not any(g.startswith("synthetic:") for g in b.val_groups)
+    assert b.stats["segments_train"] == (b.stats["train_segments_real"] + 3) * (1 + 2)
+    assert b.stats["segments_val"] == 6  # 剩余 21 个真实文件分层划分：3 类各 3 个真实文件出 1 个验证、另 3 类各 4 个出 1 个验证，共 6 个纯真实验证段
+
+
+def test_target_class_extra_aug_only_expands_target_train_classes(tmp_path):
+    data_dir = _make_real_like_dataset(tmp_path, per_class=4)
+    cfg0 = _test_model_cfg()
+    cfg0["training"]["train_aug_copies"] = 2
+    cfg0["training"]["class_extra_aug"] = {}
+    b0 = prepare_training_data(data_dir, cfg0, batch_size=8)
+
+    cfg1 = _test_model_cfg()
+    cfg1["training"]["train_aug_copies"] = 2
+    cfg1["training"]["class_extra_aug"] = {CLASSES[0]: 4, CLASSES[1]: 4}
+    b1 = prepare_training_data(data_dir, cfg1, batch_size=8)
+
+    # 目标类训练基础段各 3 个（val_size=0.25 时每类 4 文件出 1 验证 -> 3 训练基础段）：每基础段额外 +4 -> 每目标类 +12
+    assert b1.stats["train_target_extra_augmented"] == 24
+    assert b1.stats["segments_train"] == b0.stats["segments_train"] + 24
+    assert b1.stats["segments_val"] == b0.stats["segments_val"]
+    assert b1.val_groups == b0.val_groups
+    assert b1.stats["val_class_counts"] == b0.stats["val_class_counts"]
+    assert b1.stats["train_class_counts"][CLASSES[0]] == b0.stats["train_class_counts"][CLASSES[0]] + 12
+    assert b1.stats["train_class_counts"][CLASSES[2]] == b0.stats["train_class_counts"][CLASSES[2]]
+    xb, _ = next(iter(b1.train_loader))
+    assert xb.shape[1:] == (8, 32) and b1.stats["train_class_counts"]
+
+
+def test_axis_purity_enhance_raises_vertical_dominance_preserving_shape():
+    from algorithm.augment import axis_purity_enhance_segment
+    from algorithm.segmenter import RawSegment
+    from common.types import SensorSample
+
+    rng = np.random.RandomState(11)
+    samples = []
+    for i in range(40):
+        t = 2 * np.pi * i / 40.0
+        ax, ay, az = 2000 * np.sin(t), 3200 * np.sin(2 * t), 2500 * np.cos(t)
+        samples.append(SensorSample(t_ms=1000 + i * 27, acc=(float(ax), float(ay), float(az)), gyro=(0.0, 0.0, 0.0)))
+    seg = RawSegment(samples=samples, start_t_ms=1000, end_t_ms=2043)
+    out = axis_purity_enhance_segment(
+        seg, primary_axis=2, cross_axes=[0, 1], rng=np.random.RandomState(5),
+        noise_sigma=np.array([100.0, 100.0, 100.0, 5.0, 5.0, 5.0]),
+        primary_range=(1.4, 1.4), cross_range=(0.6, 0.6),
+    )
+
+    def purity(s):
+        a = np.array([x.as_six_vector()[:3] for x in s.samples])
+        a = a - a.mean(0)
+        r = np.sqrt(np.mean(a**2, axis=0))
+        return r[2] / np.hypot(r[0], r[1]), a
+
+    p_before, a0 = purity(seg)
+    p_after, a1 = purity(out)
+    assert p_after > p_before * 1.8  # 理论约 1.4/0.6 = 2.33 倍，考虑少量噪声应 >1.8 倍
+    # 主轴时序相关系数仍接近 1（波形形状没被改乱）
+    assert abs(np.corrcoef(a0[:, 2], a1[:, 2])[0, 1]) > 0.95
 
 
 def test_insufficient_single_file_raises_clean_error(tmp_path):
