@@ -79,7 +79,7 @@ class TorchCNNClassifier(BaseClassifier):
             import torch
         except ImportError as exc:
             raise ModelNotReadyError(
-                "未安装 PyTorch，无法加载 TorchCNNClassifier；请执行 pip install -r requirements-train.txt"
+                "未安装 PyTorch，无法加载 TorchCNNClassifier；请执行 pip install -r requirements.txt"
             ) from exc
 
         from algorithm.models import build_cnn_model
@@ -87,7 +87,6 @@ class TorchCNNClassifier(BaseClassifier):
 
         self._torch = torch
         self.preprocessor = Preprocessor.from_model_config(self.cfg)
-        # TODO(CONFIRM/B): 核对预处理器 mean/std、通道顺序、重采样与训练时完全一致，以及 BatchNorm 融合算子在推理端的表现 | 输入: 训练时保存的归一化统计量与模型导出配置 | 输出: model_config.json 的 mean/std 与 preprocessing.py | 验收: 同一验证集片段离线训练脚本与 TorchCNNClassifier 输出的 softmax 概率误差 < 1e-4
         self.model = build_cnn_model(self.cfg)
         try:
             checkpoint = torch.load(str(self.weights_path), map_location=self.device_name, weights_only=True)

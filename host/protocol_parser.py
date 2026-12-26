@@ -7,8 +7,6 @@ from collections import deque
 from common.config import load_app_config
 from common.types import ParseResult, SensorSample
 
-# TODO(CONFIRM/A,C): 确认实物固件数据行的准确正则、中文命令文本与 UTF-8/GBK 编码 | 输入: 串口助手保存的原始日志(含HEX)与固件源码 | 输出: configs/app_config.json 的 protocol 段及 protocol_parser.py 默认正则/命令 | 验收: 实物连续采集1000行，状态行不误判为样本，误解析和丢行有统计且符合要求
-
 DEFAULT_SAMPLE_PATTERN = (
     r"^\s*加速度[:：]\s*([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+"
     r"陀螺仪\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s+"

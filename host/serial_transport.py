@@ -52,7 +52,7 @@ class PySerialTransport(BaseTransport):
         try:
             import serial
         except ImportError as exc:
-            raise TransportError("未安装 pyserial，无法打开真实串口；请安装 requirements-core.txt") from exc
+            raise TransportError("未安装 pyserial，无法打开真实串口；请安装 requirements.txt") from exc
         try:
             self._serial = serial.Serial(
                 port=self.port,
