@@ -98,7 +98,8 @@ class Preprocessor:
             raise ValueError("输入分段为空，无法预处理")
         return arr, already_eight
 
-    def _denoise(self, x6: np.ndarray) -> np.ndarray:
+    def denoise_raw(self, x6: np.ndarray) -> np.ndarray:
+        """仅执行中值+低通去噪，不做去基线/重采样/归一化，便于与原始信号逐点对比绘图。"""
         out = np.array(x6, dtype=np.float64, copy=True)
         if self.median_kernel_size >= 3 and out.shape[0] >= 3:
             from scipy.ndimage import median_filter
@@ -111,6 +112,9 @@ class Preprocessor:
             padlen = min(out.shape[0] - 1, 3 * (2 * len(sos) + 1))
             out = sosfiltfilt(sos, out, axis=0, padtype="odd", padlen=padlen)
         return out
+
+    def _denoise(self, x6: np.ndarray) -> np.ndarray:
+        return self.denoise_raw(x6)
 
     def transform(self, segment: RawSegment | np.ndarray | Sequence[SensorSample]) -> np.ndarray:
         arr, _already_eight = self._to_array(segment)
@@ -137,3 +141,47 @@ class Preprocessor:
         return normalized.T.astype(np.float32, copy=False)
 
     __call__ = transform
+
+
+def compute_denoise_metrics(raw6: np.ndarray, filt6: np.ndarray, sample_rate: float, cutoff_hz: float | None) -> dict:
+    """对比去噪前后信号：高频能量抑制率、一阶差分粗糙度下降率、相关性与相位延迟。"""
+    import numpy as np
+
+    raw = np.asarray(raw6, dtype=np.float64)
+    filt = np.asarray(filt6, dtype=np.float64)
+    if raw.shape != filt.shape or raw.ndim != 2 or raw.shape[0] < 2:
+        raise ValueError("raw6 与 filt6 必须为相同形状的 (N, 6) 非空数组")
+
+    raw_ac = raw - raw.mean(axis=0, keepdims=True)
+    filt_ac = filt - filt.mean(axis=0, keepdims=True)
+
+    d_raw = np.diff(raw, axis=0)
+    d_filt = np.diff(filt, axis=0)
+    rough_raw = float(np.sqrt(np.mean(d_raw ** 2)))
+    rough_filt = float(np.sqrt(np.mean(d_filt ** 2)))
+    rough_red = (1.0 - rough_filt / rough_raw) if rough_raw > 1e-9 else None
+
+    hf_red = None
+    if cutoff_hz is not None and sample_rate > 0:
+        freqs = np.fft.rfftfreq(raw.shape[0], d=1.0 / sample_rate)
+        e_raw = float(np.sum(np.abs(np.fft.rfft(raw_ac, axis=0))[freqs > cutoff_hz] ** 2))
+        e_filt = float(np.sum(np.abs(np.fft.rfft(filt_ac, axis=0))[freqs > cutoff_hz] ** 2))
+        if e_raw > 1e-9:
+            hf_red = 1.0 - e_filt / e_raw
+
+    r0, r1 = raw_ac.ravel(), filt_ac.ravel()
+    corr = float(np.corrcoef(r0, r1)[0, 1]) if np.std(r0) > 1e-9 and np.std(r1) > 1e-9 else 1.0
+
+    main_ch = int(np.argmax(np.var(raw_ac, axis=0)))
+    a, b = raw_ac[:, main_ch], filt_ac[:, main_ch]
+    n = len(a)
+    cc = np.correlate(b, a, mode="full")
+    lag_samples = int(np.argmax(cc)) - (n - 1)
+    lag_ms = (lag_samples * 1000.0 / sample_rate) if sample_rate > 0 else 0.0
+
+    return {
+        "hf_reduction": hf_red,
+        "roughness_reduction": rough_red,
+        "corr": corr,
+        "lag_ms": float(lag_ms),
+    }

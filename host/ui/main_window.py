@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         self.classes = load_classes()
         self._plot_paused = False
         self._selected_csv = ""
+        self._denoise_dialog = None
         self._closed = False
         self._port_manual_selected = False
         self._port_infos: list[dict] = []
@@ -194,6 +195,8 @@ class MainWindow(QMainWindow):
         plot_top.setContentsMargins(0, 0, 0, 0)
         self.pause_plot_btn = QPushButton("暂停刷新显示")
         self.clear_plot_btn = QPushButton("清空曲线")
+        self.denoise_btn = QPushButton("去噪效果可视化")
+        self.denoise_btn.setToolTip("打开原始信号与去噪后信号的对比视图（复用模型中值+低通去噪链路，支持调参预览和导出报告插图）")
         self.plot_mode_combo = QComboBox()
         self.plot_mode_combo.addItems(list(PLOT_MODES))
         self.plot_mode_combo.setToolTip("去基线偏移：减去各通道窗口中位数，突出动作变化；仅改变绘图显示，不改变模型输入原始 LSB")
@@ -202,6 +205,7 @@ class MainWindow(QMainWindow):
         self.auto_follow_check.setToolTip("勾选：显示最近固定时间窗口且横轴 >= 0；滚轮缩放或左右拖动会自动取消勾选并固定当前视角")
         plot_top.addWidget(self.pause_plot_btn)
         plot_top.addWidget(self.clear_plot_btn)
+        plot_top.addWidget(self.denoise_btn)
         plot_top.addWidget(QLabel("显示模式："))
         plot_top.addWidget(self.plot_mode_combo)
         plot_top.addWidget(self.auto_follow_check)
@@ -319,6 +323,7 @@ class MainWindow(QMainWindow):
         self.close_conn_btn.clicked.connect(self.controller.close_connection)
         self.pause_plot_btn.clicked.connect(self._on_pause_plot)
         self.clear_plot_btn.clicked.connect(self._on_clear_plot)
+        self.denoise_btn.clicked.connect(self._on_open_denoise_dialog)
         self.plot_mode_combo.currentTextChanged.connect(self._on_plot_mode_changed)
         self.auto_follow_check.toggled.connect(self._on_auto_follow_toggled)
         self.six_plot.manual_range_changed.connect(self._on_plot_manual_range)
@@ -515,6 +520,17 @@ class MainWindow(QMainWindow):
         self.plot_info_label.setText(
             f"正在显示文件 {Path(path).name} 的波形（横轴 0 ~ {dur_s:.2f} s）；点击“恢复刷新显示”切回串口实时波形"
         )
+        if self._denoise_dialog is not None and self._denoise_dialog.isVisible():
+            self._denoise_dialog.set_csv_path(path)
+
+    def _on_open_denoise_dialog(self) -> None:
+        from host.ui.denoise_dialog import DenoiseVisualDialog
+
+        if self._denoise_dialog is None:
+            self._denoise_dialog = DenoiseVisualDialog(self.controller, initial_csv=self._selected_csv, parent=self)
+        self._denoise_dialog.show()
+        self._denoise_dialog.raise_()
+        self._denoise_dialog.activateWindow()
 
     def _on_recognize_file(self) -> None:
         path = self._selected_csv
@@ -729,5 +745,8 @@ class MainWindow(QMainWindow):
             self._closed = True
             self._refresh_timer.stop()
             self._diag_timer.stop()
+            if self._denoise_dialog is not None:
+                self._denoise_dialog.close()
+                self._denoise_dialog = None
             self.controller.shutdown()
         event.accept()
